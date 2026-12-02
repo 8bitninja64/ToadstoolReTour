@@ -66,6 +66,32 @@ MGTT_WATCHDOG=<s> (thread traces + GX stats), MGTT_XFB_DUMP=<retrace>[,n], MGTT_
 MGTT_TRAP_DUMP, -v. tools/dev/dis.py <dol> <addr> [n]; tools/recomp/xref.py <addr|name>;
 tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeterministic: repeat 3x.
 
+## Overlays (docs/OVERLAYS.md)
+- config/overlays.txt lists the 22 code modules (2 fixed at 0x80400000: C/L/V gameplay, B/U/C front end; 20
+  relocatable). recomp.py translates them per unit (prefixes f_CLV_/f_BUC_/m_ATJ_...); relocatable code adds
+  Ctx::modBase (set by callIndirect) to module-relative HA/LO/LR/switch addresses. tools/recomp/mgmodule.py
+  decompresses/relocates; analyze.ModuleAnalysis seeds starts from relocations (coverage check: build fails
+  if a relocated instruction is outside recovered code).
+- Runtime: !LoadFile post-hook (overlay.cpp) registers modules (check words) or a leaf-interpreted region for
+  the 657 data-only modules; MemFree pre-hooks unregister; registration evicts overlapping regions.
+- First start writes main.dol + the 22 files (module_build/files/A/T/J ...) and make_module passes them on.
+
+## Runtime fixes learned on this game (all verified)
+- CP FIFO breakpoint must stall the GP (DEMOInit2 video manager); CP_CR bit 1 enable, bit 5 interrupt.
+- HID2 is global (THP decode checks LCE from its own thread). Locked-cache DMA (SPR 922/923) implemented.
+- ARAM DMA starts on the count's low-half write (direction bit in the high half).
+- CARD: disc game/maker codes; sync wrappers on the host (CARDRead/Create/Delete/Format); non-zero serial
+  (the game marks serial 0 as a failed card at cold boot).
+- Aurora patches 0002-0005: texcoord without texgen, bigger frame buffers, missing texcoord attribute,
+  line clipping before expansion. Cull-all draws dropped in the bridge.
+- Speed: host memset/memcpy/memmove; FIFO parse waits for whole commands; vertex-array snapshots persist
+  across frames (full compare every 8 frames, samples otherwise; matrix arrays always full).
+- Debug: MGTT_PROFILE=<delay>,<secs> (+MGTT_PROFILE_CHAIN=1), MGTT_OVL_TRACE, MGTT_THP_LOG, MGTT_DVD_LOG,
+  MGTT_SCHED_LOG=<queue>, MGTT_TRAP_DUMP, ?func = ArgLog debug pre-hook; abort/terminate print a native stack.
+- Test inputs: MGTT_INPUT="900:START,1000:START,1100:A,1180:A,..." reaches a round on hole 1 (~36 s);
+  delete %APPDATA%/Toadstool ReTour/USA/Card A for the first-boot save path.
+
 ## Status (2026-12-02)
-See docs/PROGRESS.md. Boots through OSInit, SDK init, MusyX DSP boot, memory card probe, thread setup and the
-first GX frames (3 display copies), then calls into a run-time loaded overlay (bad indirect call 804725A8).
+Intro movies, title, save create/load, menus, tournament, gameplay on hole 1 (Windows; Linux reaches gameplay
+on lavapipe). Gameplay 53-60 fps on the dev laptop. Packaged first start compiles from the disc (~6.5 min).
+Open: blue triangle on Mario in some swings; full-play testing; see docs/NEXT_STEPS.md.

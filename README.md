@@ -4,8 +4,9 @@ Work-in-progress native PC port of **Mario Golf: Toadstool Tour** (GameCube, USA
 recompilation. You supply your own disc image; the game code is recompiled from it on your PC.
 This repository contains no game code or data.
 
-**Status:** early. The recompiled executable boots through the GameCube SDK initialisation and draws its
-first frames; the game's run-time code overlays are not supported yet, so it does not reach the title screen.
+**Status:** playable but not finished. The intro movies, title screen, saving, menus and rounds of golf
+run natively (Windows; Linux reaches gameplay too). Known issues: occasional graphics glitches and gameplay
+at 53-60 fps on mid-range hardware.
 See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md).
 
 ## Building (Windows, development)

@@ -8,8 +8,12 @@ Milestones (each verified by screenshots/logs, commits c94840c..da97d92):
 3. Title screen, save creation, main menu, character select: ARAM DMA direction fix, card IDs from the disc,
    host-side sync CARD wrappers, non-zero card serial (the game refused serial 0 as a failed card).
 4. Gameplay module C/L/V: a full hole (tee shot to putt). Aurora patches 0002-0004, cull-all draws dropped.
-Open: dark-blue wedge artifacts in gameplay; ~35 fps average over a 205 s run (load time included);
-save reload after the serial fix not yet re-verified; first-start compile does not yet extract overlay files.
+5. Ball-trail wedges fixed (Aurora patch 0005: clip GX lines before expansion). Save reload verified.
+6. Speed: gameplay 35 -> 53-60 fps (host libc, FIFO parse skipping, persistent vertex-array snapshots).
+7. Release model: first start exports DOL + 22 overlay files, compiles (~6.5 min), stamps, boots; package
+   tested from a folder with [ ] and a non-ASCII name. Audio verified by recording (69/70 s audible).
+8. Linux native build reaches gameplay (lavapipe).
+Open: a stretched blue triangle on Mario in some swings; full-play testing; Linux package test.
 
 ## 2026-12-02 — session 1: project created, first boot
 Stage reached: **booted** (SDK init + first frames); not yet title/menu.
