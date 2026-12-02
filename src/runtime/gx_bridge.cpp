@@ -161,10 +161,25 @@ private:
 
   // Texture maps.
   struct TexMap {
-    uint32_t mode0 = 0, mode1 = 0, image0 = 0, image3 = 0, tlut = 0;
+    uint32_t mode0 = 0, mode1 = 0, image0 = 0, image1 = 0, image2 = 0, image3 = 0, tlut = 0;
     bool dirty = false;
   } m_tex[8];
   void flushTextures();
+
+  // Texture preloading (BP 0x60-0x63, GXPreLoadEntireTexture): the GP copies RAM into TMEM, and maps whose
+  // image1 has the preloaded bit sample TMEM, not RAM (the game may free or reuse the RAM afterwards).
+  // TMEM is modelled here; a preloaded map's texture is rebuilt from it in RAM layout.
+  static constexpr uint32_t kTmemSize = 1u << 20;
+  std::vector<uint8_t> m_tmem = std::vector<uint8_t>(kTmemSize);
+  uint32_t m_preloadSrc = 0, m_preloadEven = 0, m_preloadOdd = 0;
+  uint32_t m_tmemSerial = 0;  // bumped by every preload
+  struct PreloadedTex {
+    uint32_t serial = ~0u, version = 0;
+    std::vector<uint8_t> data;  // RAM layout, rebuilt from TMEM
+  };
+  std::unordered_map<uint64_t, PreloadedTex> m_preloaded;  // (even << 40 | odd << 20 | bytes) -> rebuilt
+  void preload(uint32_t v);
+  const PreloadedTex& preloadedTexture(const TexMap& t, uint32_t format, uint32_t bytes);
 
   // TLUT loads by TMEM offset, and their Aurora slots.
   uint32_t m_tlutSrc = 0;  // BP 0x64
@@ -235,6 +250,85 @@ uint32_t Bridge::contentVersion(uint32_t phys, uint32_t size) {
   uint32_t v = (uint32_t)XXH3_64bits(hostPhys(phys), size) | 1;
   m_hashes.emplace(key, v);
   return v;
+}
+
+// BP 0x63: count (32-byte lines, bits 0-14) and type (bits 15-16). Type 3 (RGBA8) splits each 64-byte
+// tile: the first 32 bytes (AR) go to the even bank, the next 32 (GB) to the odd bank.
+void Bridge::preload(uint32_t v) {
+  const uint32_t count = field(v, 15, 0), type = field(v, 2, 15);
+  if (!count) return;
+  uint32_t src = (field(m_preloadSrc, 21, 0) << 5) & guest::kMemMask;
+  uint32_t even = field(m_preloadEven, 15, 0) << 5, odd = field(m_preloadOdd, 15, 0) << 5;
+  static const bool logPreload = getenv("MGTT_GX_PRELOADLOG") != nullptr;  // debugging
+  if (logPreload) LOG_INFO("GX preload %08X -> even %05X odd %05X: %u lines type %u", src, even, odd, count, type);
+  auto line = [&](uint32_t tmemAddr, uint32_t ram) {
+    if (ram + 32 > guest::kMem1Size) return;
+    memcpy(&m_tmem[tmemAddr & (kTmemSize - 32)], hostPhys(ram), 32);
+  };
+  for (uint32_t i = 0; i < count; i++) {
+    if (type == 3) {
+      line(even + 32 * i, src + 64 * i);
+      line(odd + 32 * i, src + 64 * i + 32);
+    } else {
+      line(even + 32 * i, src + 32 * i);
+    }
+  }
+  m_tmemSerial++;
+  for (TexMap& t : m_tex) t.dirty = true;
+}
+
+// A preloaded map's texture in RAM layout (all mip levels back to back). image1 bits 0-14 = even-bank
+// line, image2 = odd-bank line. Mip levels alternate banks (GXPreLoadEntireTexture: level 0 at the even
+// base, level 1 at the odd base, level 2 after level 0, ...). RGBA8 uses both banks for every level:
+// each 64-byte tile has its AR half in the even bank and its GB half in the odd one.
+const Bridge::PreloadedTex& Bridge::preloadedTexture(const TexMap& t, uint32_t format, uint32_t bytes) {
+  const uint32_t even = field(t.image1, 15, 0) << 5, odd = field(t.image2, 15, 0) << 5;
+  const bool split = format == GX_TF_RGBA8;
+  PreloadedTex& pt = m_preloaded[(uint64_t)even << 40 | (uint64_t)odd << 20 | bytes];
+  if (pt.serial == m_tmemSerial && pt.data.size() == bytes) return pt;
+  pt.data.assign(bytes, 0);
+  const uint32_t w0 = field(t.image0, 10, 0) + 1, h0 = field(t.image0, 10, 10) + 1;
+  const uint32_t maxLod = field(t.mode1, 8, 8), levels = maxLod ? maxLod / 16 + 1 : 1;
+  uint32_t bank[2] = {even, odd}, out = 0;
+  auto copyLine = [&](uint32_t tmemAddr, uint32_t dst, uint32_t n) {
+    if (dst >= bytes) return;
+    if (dst + n > bytes) n = bytes - dst;
+    memcpy(pt.data.data() + dst, &m_tmem[tmemAddr & (kTmemSize - 32)], n);
+  };
+  for (uint32_t l = 0; l < levels && out < bytes; l++) {
+    const uint32_t w = w0 >> l ? w0 >> l : 1, h = h0 >> l ? h0 >> l : 1;
+    const uint32_t size = GXGetTexBufferSize((u16)w, (u16)h, format, GX_FALSE, 1);
+    if (split) {
+      for (uint32_t off = 0; off < size; off += 64) {
+        copyLine(bank[0] + off / 2, out + off, 32);
+        copyLine(bank[1] + off / 2, out + off + 32, 32);
+      }
+      bank[0] += size / 2;
+      bank[1] += size / 2;
+    } else {
+      uint32_t& b = bank[l & 1];
+      for (uint32_t off = 0; off < size; off += 32) copyLine(b + off, out + off, 32);
+      b += size;
+    }
+    out += size;
+  }
+  pt.serial = m_tmemSerial;
+  pt.version = (uint32_t)XXH3_64bits(pt.data.data(), pt.data.size()) | 1;
+  static const bool logPreload = getenv("MGTT_GX_PRELOADLOG") != nullptr;  // debugging
+  if (logPreload) {
+    static int logged = 0;
+    uint32_t zero = 0;
+    for (uint32_t off = 0; off + 32 <= bytes; off += 32) {
+      bool z = true;
+      for (int k = 0; k < 32 && z; k++) z = pt.data[off + k] == 0;
+      zero += z;
+    }
+    if (logged++ < 300)
+      LOG_INFO("GX preloaded tex %ux%u fmt %u mode1 %06X img1 %06X img2 %06X: %u bytes, %u of %u lines zero",
+               field(t.image0, 10, 0) + 1, field(t.image0, 10, 10) + 1, format, t.mode1 & 0xFFFFFF, t.image1 & 0xFFFFFF,
+               t.image2 & 0xFFFFFF, bytes, zero, bytes / 32);
+  }
+  return pt;
 }
 
 int Bridge::tlutSlot(uint32_t tmemOffset) {
@@ -348,7 +442,10 @@ void Bridge::flushTextures() {
     t.dirty = false;
     uint32_t width = field(t.image0, 10, 0) + 1, height = field(t.image0, 10, 10) + 1;
     uint32_t format = field(t.image0, 4, 20);
-    uint32_t phys = field(t.image3, 24, 0) << 5;
+    // Preloaded (image1 bit 21): the texture lives in TMEM; image3 is stale. A pseudo address keys it.
+    static const bool noPreload = getenv("MGTT_GX_NOPRELOAD") != nullptr;  // A/B: read image3's RAM
+    const bool preloaded = field(t.image1, 1, 21) && !noPreload;
+    uint32_t phys = preloaded ? 0xF0000000u | field(t.image1, 15, 0) << 5 : field(t.image3, 24, 0) << 5;
     static const bool copyLog = getenv("MGTT_GX_COPYLOG") != nullptr;
     if (copyLog && m_copies.count(phys & guest::kMemMask)) {
       static int logged = 0;
@@ -356,7 +453,7 @@ void Bridge::flushTextures() {
         LOG_INFO("GX bind of copy address %08X (%ux%u fmt %u): RAM %s", phys, width, height, format,
                  ramHash(phys, m_copies[phys & guest::kMemMask].size) == m_copies[phys & guest::kMemMask].ramHash ? "unchanged" : "changed");
     }
-    if (auto copy = m_copies.find(phys & guest::kMemMask); copy != m_copies.end() &&
+    if (auto copy = m_copies.find(phys & guest::kMemMask); !preloaded && copy != m_copies.end() &&
                                                         ramHash(phys, copy->second.size) != copy->second.ramHash) {
       aurora(GX_AURORA_DESTROY_COPY_TEX);
       put64((uint64_t)(uintptr_t)hostPhys(phys));
@@ -394,22 +491,25 @@ void Bridge::flushTextures() {
       }
       tlut = (uint32_t)slot;
     }
+    const PreloadedTex* pre = preloaded ? &preloadedTexture(t, format, bytes) : nullptr;
     if (m_dumpTextures && width > 1) {
       char name[96];
       snprintf(name, sizeof(name), "build/tex_%08X_%ux%u_f%u.bin", phys, width, height, format);
       if (FILE* f = fopen(name, "wb")) {
-        fwrite(hostPhys(phys), 1, bytes, f);
+        fwrite(pre ? pre->data.data() : hostPhys(phys), 1, bytes, f);
         fclose(f);
       }
     }
-    const uint32_t version = contentVersion(phys, bytes);
-    const uint8_t* data = hostPhys(phys);
+    const uint32_t version = pre ? pre->version : contentVersion(phys, bytes);
+    const uint8_t* data = pre ? pre->data.data() : hostPhys(phys);
     // EFB copy destinations stay keyed by their guest address (Aurora finds copy textures by pointer).
-    if (uint32_t p = phys & guest::kMemMask; !kLockstep && p < guest::kMem1Size && !m_copies.count(p)) {
+    // Preloaded textures always get a snapshot (the rebuilt buffer changes with TMEM).
+    if (uint32_t p = pre ? phys : phys & guest::kMemMask;
+        pre || (!kLockstep && p < guest::kMem1Size && !m_copies.count(p))) {
       TexSnap& s = m_texSnaps[(uint64_t)p << 32 | bytes];
       if (!s.data || s.version != version) {
         if (s.data) m_retired[m_cur].push_back(std::move(s.data));  // the frame in flight may still read it
-        uint32_t n = p + bytes > guest::kMem1Size ? guest::kMem1Size - p : bytes;
+        uint32_t n = pre || p + bytes <= guest::kMem1Size ? bytes : guest::kMem1Size - p;
         s.data = std::make_unique<uint8_t[]>(bytes + 32);  // Aurora reads `bytes` (same mip count)
         memcpy(s.data.get(), data, n);
         memset(s.data.get() + n, 0, bytes + 32 - n);
@@ -428,7 +528,7 @@ void Bridge::flushTextures() {
     put8(mips ? 1 : 0);
     put32((uint32_t)XXH3_64bits_withSeed(&phys, 4, (uint64_t)width << 32 | height << 4 | format));
     put32(version);
-    if (hazard) noteUse(16, phys, bytes);
+    if (hazard && !pre) noteUse(16, phys, bytes);
   }
 }
 
@@ -445,6 +545,8 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
     case 0: t.mode0 = v; break;
     case 1: t.mode1 = v; break;
     case 2: t.image0 = v; t.dirty = true; break;
+    case 3: t.image1 = v; t.dirty = true; break;
+    case 4: t.image2 = v; t.dirty = true; break;
     case 5: t.image3 = v; t.dirty = true; break;
     case 6: t.tlut = v; t.dirty = true; break;
     }
@@ -475,6 +577,10 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
     }
   }
   switch (reg) {
+  case 0x60: m_preloadSrc = v; return;   // preload source (RAM address >> 5)
+  case 0x61: m_preloadEven = v; return;  // TMEM even bank (32-byte lines)
+  case 0x62: m_preloadOdd = v; return;   // TMEM odd bank
+  case 0x63: preload(v); return;         // count + type: starts the copy
   case 0x64: m_tlutSrc = v; return;  // TLUT load source (Aurora gets LOAD_TLUT instead)
   case 0x65: {
     uint32_t tmem = field(v, 10, 0);
