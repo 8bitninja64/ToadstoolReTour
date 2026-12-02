@@ -94,4 +94,6 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
 ## Status (2026-12-02)
 Intro movies, title, save create/load, menus, tournament, gameplay on hole 1 (Windows; Linux reaches gameplay
 on lavapipe). Gameplay 53-60 fps on the dev laptop. Packaged first start compiles from the disc (~6.5 min).
-Open: blue triangle on Mario in some swings; full-play testing; see docs/NEXT_STEPS.md.
+Gameplay is Hor+ widescreen (inMatch = C/L/V loaded). Skipped vertices (position index all ones) are dropped
+in Bridge::draw (was the "Mario wedge"). Open: full-play testing, speed; see docs/NEXT_STEPS.md.
+Window captures (the real presented 16:9 image; MGTT_SHOT is the 640x480 EFB): MGTT_TOPMOST=1 + CopyFromScreen.

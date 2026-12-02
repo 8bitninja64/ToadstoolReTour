@@ -36,3 +36,9 @@ Status counts: discovered 2799 functions (DOL only), lifted 2799, compiled 2799,
 menu no, playable no. Overlay code: 0 lifted.
 
 Open: overlays (blocker), unidentified GX library, Linux build not tried for this game.
+
+## 2026-12-02 (late)
+- Mario wedge fixed: GX skips vertices whose position index is all ones (0xFF/0xFFFF); the bridge now drops
+  them (MGTT_GX_NOSKIP=1 for A/B). Fix off: wedges in ~10/46 shots; fix on: none in 3 runs (138 shots).
+- Widescreen: gameplay renders Hor+ at the window aspect with the HUD 4:3 centered (window captures at
+  960x540); menus keep the stretched 4:3 frame (stretch_menus).
