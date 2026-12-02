@@ -1,0 +1,23 @@
+# Progress
+
+## 2026-12-02 — session 1: project created, first boot
+Stage reached: **booted** (SDK init + first frames); not yet title/menu.
+
+Done (each verified by a build or a run log):
+1. Disc identified (GFTE01 rev 0), hashed, extracted with DolphinTool; no prior decomp/recomp exists.
+2. Repo forked from the Blitz2003 runtime/recompiler; Blitz game hooks removed; names BLITZ_* → MGTT_*,
+   exe ToadstoolReTour.exe, module mgtt_game.dll; Aurora submodule.
+3. DOL layout recovered from __init_data's tables; config/code_ranges.txt splits code from data
+   (illegal words in "code" 24,512 → 10).
+4. SDK signatures: 1048 symbols (MusyX, OS, DVD, CARD, THP, GBA...) + manual names for functions the
+   signatures missed.
+5. Analyzer: GCC relative jump tables (58 tables, 0 bctr left to callIndirect; functions 3231 → 2799).
+6. Runtime fixes: module ABI v2 with a symbol table (no hard-coded Blitz addresses), reserved guest memory
+   above the game's stack, time-based VI beam position, HLE OSSetThreadPriority/OSYieldThread,
+   update check off by default, trap memory dump.
+7. Windows build passes; run reaches DSP boot, memory card probe, threads, 3 display copies.
+
+Status counts: discovered 2799 functions (DOL only), lifted 2799, compiled 2799, linked yes, booted yes,
+menu no, playable no. Overlay code: 0 lifted.
+
+Open: overlays (blocker), unidentified GX library, Linux build not tried for this game.

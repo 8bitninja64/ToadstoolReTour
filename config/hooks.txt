@@ -1,0 +1,59 @@
+# Functions replaced by host (HLE) implementations: <symbol or 0xADDR> [= HLE name]
+__OSInitAudioSystem
+# OS threads / scheduler (src/runtime/hle_thread.cpp)
+OSCreateThread
+OSResumeThread
+OSSuspendThread
+OSSleepThread
+OSWakeupThread
+OSExitThread
+OSCancelThread
+__OSReschedule
+OSSetThreadPriority
+OSYieldThread
+OSDisableScheduler
+OSEnableScheduler
+SelectThread
+OSSetAlarm
+OSSetPeriodicAlarm
+OSCancelAlarm
+# DVD (src/runtime/hle_dvd.cpp)
+DVDReadAsyncPrio
+DVDReadAbsAsyncPrio
+DVDGetCommandBlockStatus
+DVDGetDriveStatus
+DVDCancelAsync
+DVDCancel
+DVDCheckDisk
+# PAD (src/runtime/hle_pad.cpp)
+PADInit
+PADRead
+PADReset
+PADRecalibrate
+PADSetSpec
+PADControlMotor
+PADControlAllMotors
+PADSetSamplingCallback
+# Memory card (src/runtime/hle_card.cpp)
+CARDInit
+CARDGetResultCode
+CARDProbeEx
+CARDMount
+CARDUnmount
+CARDCheck
+CARDCheckAsync
+CARDFormatAsync
+CARDFreeBlocks
+CARDGetSerialNo
+CARDOpen
+CARDClose
+CARDCreateAsync
+CARDReadAsync
+CARDWrite
+CARDWriteAsync
+CARDFastDeleteAsync
+CARDGetStatus
+CARDSetStatus
+CARDSetStatusAsync
+# CARDRenameAsync      (not in GFTE01: dead-stripped)
+# CARDGetSectorSize    (not in GFTE01: dead-stripped)

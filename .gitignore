@@ -1,0 +1,14 @@
+orig/
+build/
+*.iso
+*.rvz
+__pycache__/
+USA/
+dist/
+*.gcm
+*.wia
+*.gcz
+*.ciso
+*.dol
+*.bin
+*.ppm

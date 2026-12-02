@@ -1,0 +1,25 @@
+# Toadstool ReTour
+
+Work-in-progress native PC port of **Mario Golf: Toadstool Tour** (GameCube, USA, GFTE01) by static
+recompilation. You supply your own disc image; the game code is recompiled from it on your PC.
+This repository contains no game code or data.
+
+**Status:** early. The recompiled executable boots through the GameCube SDK initialisation and draws its
+first frames; the game's run-time code overlays are not supported yet, so it does not reach the title screen.
+See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md).
+
+## Building (Windows, development)
+Requirements: Visual Studio 2022 Build Tools (clang-cl), CMake, Ninja, Python 3, your own disc image.
+
+```
+DolphinTool extract -i "Mario Golf - Toadstool Tour (USA).rvz" -o orig
+copy orig\sys\main.dol orig\main.dol
+powershell -ExecutionPolicy Bypass -File tools/build.ps1 -Target mgtt
+build\windows-clang\ToadstoolReTour.exe --disc "Mario Golf - Toadstool Tour (USA).rvz"
+```
+
+## Credits and licences
+Runtime and recompiler forked from the author's NFL Blitz 2003 port (MIT). Graphics through
+[Aurora](https://github.com/encounter/aurora) (MIT) on Dawn/WebGPU and SDL3. SDK function names come from
+signature matching against the public Melee, Metroid Prime and Twilight Princess decompilations.
+Not affiliated with Nintendo or Camelot.

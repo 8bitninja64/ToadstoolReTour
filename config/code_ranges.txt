@@ -1,0 +1,4 @@
+# Code ranges in main.dol (GFTE01 rev 0). The DOL's only text section (0x80003100..0x80160F40) also
+# holds .ctors/.dtors, .rodata, .data and .bss; __init_data's _rom_copy_info table (0x80003478)
+# gives the layout: .init 80003100, .text 800035C4.., more code up to the .ctors table at 8009BD00.
+0x80003100 0x8009BD00

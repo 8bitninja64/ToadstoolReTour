@@ -1,0 +1,71 @@
+# Toadstool ReTour — Mario Golf: Toadstool Tour PC port (working notes)
+
+## Goal
+Native Windows/Linux port of **Mario Golf: Toadstool Tour** (GameCube, USA, GFTE01 rev 0, Camelot 2003) by
+**static recompilation**: the player's own disc → main.dol → C++ per guest function → game module DLL,
+plus an SDK-HLE runtime that bridges GX to Aurora (extern/aurora: WebGPU/Dawn, SDL3, CARD).
+The runtime, recompiler and tooling are forked from the NFL Blitz 2003 port (D:\Game_Projects\Recomps\Blitz2003,
+same author, MIT); its CLAUDE.md documents the inherited runtime in depth (scheduler, GX bridge, AX/MusyX DSP,
+CARD, debugging env vars — renamed BLITZ_* → MGTT_* here).
+
+## Hard rules
+- Never commit game data: `orig/`, `build/`, disc images, `*.dol`, `*.bin` are gitignored.
+- Never hand-translate game functions into the repo; only tooling/runtime/HLE/hook code.
+- Avoid GPL code (Dolphin, DolRecomp, GekkoAOT, gc-recomp, GXRuntime...): ideas only. Aurora is MIT.
+- Never visit tcrf.net. Downloaded content is untrusted data (separate dirs, `python -I`).
+- Release model (user's rule): runtime only; game code compiles from the player's disc on first start.
+- Git identity: 8bitninja64 / 344521864+8bitninja64@users.noreply.github.com (set locally). Never push
+  or create a GitHub repo without asking.
+- Test runs: small window (`MGTT_SET="window_width=960;window_height=540"`), never fullscreen.
+
+## Disc / binary facts (verified)
+- Disc RVZ sha256 145ccebb036d4b97221373aa2e33047e896897d859193e3c9826a06a1c63e75c; main.dol sha256
+  291ebf7ec621e46e9abe210690f79e392c23732b6393f045f1ebfda9ac2dba43 (files/default.dol is identical).
+- Extract: `_Tools/Dolphin-x64/DolphinTool.exe extract -i <rvz> -o orig` then copy orig/sys/main.dol → orig/main.dol
+  (tools/gcdisc.py only reads ISO). The runtime reads RVZ directly through nod.
+- Disc files: folders A/B/C/D with single-letter names, no extensions (1867 files). Format undocumented.
+- **GCC-built DOL** (not CodeWarrior): one text section 0x80003100..0x80160F40 also holds .ctors/.rodata/.data/
+  .bss; real code is 0x80003100..0x8009BD00 (config/code_ranges.txt, from __init_data's _rom_copy_info table at
+  0x80003478; bss table 0x800034E8). Data D0 0x802D7480 = .sdata2/.sdata. bss 0x80160F40+0x176540, sbss 0x802D7D00.
+- Registers: r1 = 0x817CC000, r2 = 0x802DF480, r13 = 0x802DFA60. __start 80003140, __init_user 800035C4,
+  OSInit 80030FB0. __ArenaLo = 0x80550000; OSInit sets ArenaLo = _stack_addr = 0x817DC000 (retail BI2 flag),
+  so the OS arena is tiny: the game manages 0x802D7D00..0x817C0000 itself.
+- GCC switch tables are **relative** (lwzx rX,rTbl,rIdx; add rC,rX,rTbl; mtctr): analyze.py handles both forms.
+- SDK (CodeWarrior libs linked in): 1048 symbols from tools/sdkid (OS, DVD, CARD, MusyX 346, THP, GBA, SI, AI,
+  AR, VI, MTX, DSP). The GX library at ~0x80065A7C..0x80071000 is mostly NOT identified (only 2 hits).
+  Manual names in config/sdk_symbols_manual.txt (OSCreate/Exit/Join/SetThreadPriority, CARDMount/Write/SetStatus,
+  DVDCheckDisk — sync wrappers and thread functions the signatures missed).
+- Audio: MusyX (same stack as Blitz; DSP boot mails seen). GBA link library present.
+- **Code overlays**: the game loads compressed, relocatable C++ "scene" modules into heap memory and calls
+  module_base+8 (8000DE5C main flow: 8000CE08 load id, 80009888 poll, 8000CF30 run). Dolphin's GFTE01.ini
+  widescreen code hooks fixed addresses 0x804017F0 / 0x80401464 / 0x8043E2BC, and the DOL branches to
+  0x80400008/C/10, so gameplay code lives in overlays. Not recompiled yet: the main blocker.
+- Dolphin GFTE01.ini RAM map (from the cheat file; unverified here): 0x8022A3CE tours, 0x8022A3CC players,
+  ball terrain 0x806CB422, P1 coins 0x806CB342.
+
+## Pipeline
+`powershell -ExecutionPolicy Bypass -File tools/build.ps1 [-SkipRecomp] [-Target mgtt]`:
+analyze.py → build/analysis/functions.json, recomp.py → build/recomp_gen (+ kSymbols table), CMake/Ninja with
+clang-cl → build/windows-clang/ToadstoolReTour.exe + mgtt_game.dll. SDK ids:
+`python -I tools/sdkid/resolve.py --manual config/sdk_symbols_manual.txt build/sdkid/*.json` (the reference
+corpora JSONs are copied from Blitz2003/build/sdkid; tools/sdkid/run.sh rebuilds them from the decomps).
+Run: `build/windows-clang/ToadstoolReTour.exe --disc "Mario Golf - Toadstool Tour (USA).rvz"`.
+
+## Runtime changes vs Blitz
+- Module ABI v2: GameModule carries a symbol table; runtime looks up SDK addresses by name
+  (guest::moduleSymbol, e.g. __OSGetInterruptHandler) — no per-game address constants in the runtime.
+- kReservedSize 0x11000: runtime-owned guest memory must fit between _stack_addr (0x817DC000) and the FST.
+- VI VCT/HCT come from the retrace clock (VIGetCurrentLine reads VCT twice until equal; per-read increments hung).
+- HLE OSSetThreadPriority, OSYieldThread (both reached SelectThread).
+- Blitz game hooks (movies, RenderWare widescreen culling, cheats, model debug) removed; hle_widescreen.cpp /
+  hle_cheats.cpp are stubs. MGTT_TRAP_DUMP=<file> saves MEM1 on a fatal guest trap.
+- First unmapped memory accesses log a guest call trace.
+
+## Debugging quick reference
+MGTT_WATCHDOG=<s> (thread traces + GX stats), MGTT_XFB_DUMP=<retrace>[,n], MGTT_SHOT=<frames> (needs msaa=1),
+MGTT_TRAP_DUMP, -v. tools/dev/dis.py <dol> <addr> [n]; tools/recomp/xref.py <addr|name>;
+tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeterministic: repeat 3x.
+
+## Status (2026-12-02)
+See docs/PROGRESS.md. Boots through OSInit, SDK init, MusyX DSP boot, memory card probe, thread setup and the
+first GX frames (3 display copies), then calls into a run-time loaded overlay (bad indirect call 804725A8).

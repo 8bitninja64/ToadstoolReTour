@@ -1,0 +1,10 @@
+# Manually verified overrides: addr name [confidence]   (consumed by tools/sdkid/resolve.py --manual)
+# OSThread.s order (OSYieldThread, OSCreateThread, OSExitThread, OSCancelThread, OSJoinThread, OSDetachThread)
+0x80039FF8 OSCreateThread high      # calls OSInitContext, stores &OSExitThread as the thread's LR
+0x8003A1E0 OSExitThread high        # OSClearContext, __OSUnlockAllMutex, OSWakeupThread(join queue), SelectThread
+0x8003A480 OSJoinThread high        # OSSleepThread on the join queue
+0x80046530 DVDCheckDisk high        # after DVDGetCurrentDiskID; reads DI CC006000 + PI CC000000/04
+0x80051344 CARDSetStatus high       # CARDSetStatusAsync(..., __CARDSyncCallback) + __CARDSync
+0x8004EF60 CARDMount high           # CARDMountAsync(..., __CARDSyncCallback) + __CARDSync
+0x80050AF4 CARDWrite high           # CARDWriteAsync(..., __CARDSyncCallback) + __CARDSync
+0x8003AC48 OSSetThreadPriority high  # OSThread.s after OSWakeupThread: __OSGetEffectivePriority, SetEffectivePriority, SelectThread
