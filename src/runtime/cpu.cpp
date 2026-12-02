@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 
 namespace guest {
@@ -189,12 +190,39 @@ void setTimeWarp(uint32_t factor) {
 
 uint32_t timeWarp() { return g_warp.load(); }
 
+// Locked-cache DMA (Gekko DMA_U = SPR 922, DMA_L = SPR 923), used by LCLoadData / LCStoreData (the THP
+// video decoder streams its work buffers through the 16 KB locked cache at 0xE0000000).
+// DMA_U: memory address (bits 31..5) | length high bits (4..0). DMA_L: locked-cache address (31..5) |
+// LD (bit 4: 1 = memory -> cache) | length low bits (3..2) | T (bit 1: trigger) | F (bit 0: flush queue).
+// Length is in 32-byte lines, 0 meaning 128. Transfers complete immediately (the queue is always empty).
+namespace {
+std::atomic<uint32_t> g_dmaU{0}, g_dmaL{0};
+std::atomic<uint32_t> g_hid2{0};
+
+void lockedCacheDma(uint32_t u, uint32_t l) {
+  uint32_t lines = ((u & 0x1F) << 2) | ((l >> 2) & 3);
+  if (lines == 0) lines = 128;
+  uint32_t mem = u & ~0x1Fu, lc = l & ~0x1Fu;
+  for (uint32_t k = 0; k < lines * 32; k += 32) {
+    uint8_t* m = g_mem + ((mem + k) & kMemMask);
+    uint8_t* cache = g_lockedCache + ((lc + k) & (kLockedCacheSize - 1));
+    if (l & 0x10) {
+      memcpy(cache, m, 32);
+    } else {
+      memcpy(m, cache, 32);
+    }
+  }
+}
+}  // namespace
+
 uint32_t readSpr(Ctx& c, uint32_t spr, uint32_t pc) {
   switch (spr) {
+  case 922: return g_dmaU.load();
+  case 923: return g_dmaL.load() & ~3u;  // T clear: the transfer is done, nothing queued
   case 1: return (c.so << 31) | (c.ov << 30) | (c.ca << 29);
   case 268: return (uint32_t)timeBase();
   case 269: return (uint32_t)(timeBase() >> 32);
-  case 920: return c.hid2;
+  case 920: return g_hid2.load();  // HID2 is per CPU, not per thread (THP's decode thread checks LCE)
   case 26: return c.srr0;
   case 27: return c.srr1;
   case 287: return 0x00083214;  // PVR: Gekko
@@ -212,10 +240,18 @@ void writeSpr(Ctx& c, uint32_t spr, uint32_t v, uint32_t pc) {
     c.ov = (v >> 30) & 1;
     c.ca = (v >> 29) & 1;
     break;
-  case 920: c.hid2 = v; break;
+  case 920:
+    g_hid2 = v;
+    c.hid2 = v;
+    break;
   case 26: c.srr0 = v; break;
   case 27: c.srr1 = v; break;
   case 921: gxfifo::resetGatherPipe(); break;  // WPAR (GXResetWriteGatherPipe, before each RW display list)
+  case 922: g_dmaU = v; break;
+  case 923:
+    g_dmaL = v;
+    if (v & 2) lockedCacheDma(g_dmaU.load(), v);
+    break;
   default: logf(LogLevel::Debug, "mtspr %u = %08X at %08X", spr, v, pc); break;
   }
 }

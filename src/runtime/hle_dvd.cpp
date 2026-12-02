@@ -7,6 +7,8 @@
 #include "guest_sched.h"
 
 #include <chrono>
+#include <cstdlib>
+#include <cstring>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -36,6 +38,8 @@ struct Request {
 
 std::mutex g_mutex;
 std::condition_variable g_cv;
+// MGTT_DVD_LOG=1: log every read request and completion (stalled loads).
+const bool g_log = getenv("MGTT_DVD_LOG") != nullptr;
 std::deque<Request> g_queue;
 bool g_busy = false;
 bool g_started = false;
@@ -57,7 +61,9 @@ void worker() {
     auto us = 300 + (uint64_t)r.length / 16;
     if (us > 20000) us = 20000;
     std::this_thread::sleep_for(std::chrono::microseconds(us));
+    if (g_log) logf(LogLevel::Info, "dvd read done block %08X len %X, posting", r.block, r.length);
     sched::postIrq([r, ok, data = std::move(buf)](guest::Ctx& c) {
+      if (g_log) logf(LogLevel::Info, "dvd irq block %08X state %u cb %08X", r.block, guest::rd32(r.block + kCbState), r.callback);
       if (guest::rd32(r.block + kCbState) == kStateCanceled) return;
       if (ok) memcpy(guest::ptr(r.dst), data.data(), r.length);
       else LOG_ERROR("DVD read failed: offset %llx length %x", (unsigned long long)r.discOffset, r.length);
@@ -78,6 +84,8 @@ void submit(const Request& r) {
   guest::wr32(r.block + kCbAddr, r.dst);
   guest::wr32(r.block + kCbLength, r.length);
   guest::wr32(r.block + kCbTransferred, 0);
+  if (g_log) logf(LogLevel::Info, "dvd submit block %08X dst %08X len %X off %llX cb %08X", r.block, r.dst, r.length,
+                  (unsigned long long)r.discOffset, r.callback);
   std::lock_guard lk(g_mutex);
   if (!g_started) {
     g_started = true;

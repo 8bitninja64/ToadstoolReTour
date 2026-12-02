@@ -14,6 +14,12 @@ extern uint8_t* g_aram;
 
 // Suspends the VI retrace and AI DMA interrupts while the app holds the guest (pause menu).
 extern std::atomic<bool> g_paused;
+// Set (steady-clock ns) while the guest is blocked at a frame handoff waiting for the host renderer.
+// When that lasts longer than a frame (pipeline compiles on a cold shader cache can take seconds), the
+// VI retrace and AI interrupts stop: guest time stands still instead of queueing a burst of retraces
+// that the game never sees on hardware (Mario Golf's video manager panics "queue_top: queue empty").
+extern std::atomic<int64_t> g_handoffSince;
+bool hostStalled();
 // Fast boot: guest time (time base, retraces, alarms) runs factor x until the game has built
 // untilFrame frames (g_framesBuilt, counted by the GX bridge at each display copy).
 void startFastBoot(uint32_t untilFrame, uint32_t factor);

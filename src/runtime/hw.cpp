@@ -25,6 +25,16 @@
 namespace hw {
 
 std::atomic<bool> g_paused{false};
+std::atomic<int64_t> g_handoffSince{0};
+
+bool hostStalled() {
+  static const bool off = getenv("MGTT_NO_STALL_FREEZE") != nullptr;  // A/B testing
+  if (off) return false;
+  int64_t since = g_handoffSince.load(std::memory_order_relaxed);
+  if (!since) return false;
+  int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  return now - since > 20000000;  // 20 ms: longer than a frame
+}
 
 // --- EXI -----------------------------------------------------------------------
 static uint32_t g_exi[3][5];  // per channel: CSR, MAR, LENGTH, CR, DATA
@@ -185,7 +195,7 @@ static void viRetraceThread() {
     next += period / turbo;
     if (turbo > 1 && steady_clock::now() > next + milliseconds(50)) next = steady_clock::now();
     g_nextRetraceNs.store(duration_cast<nanoseconds>(next.time_since_epoch()).count(), std::memory_order_relaxed);
-    if (g_paused.load()) continue;  // the guest is held at a frame handoff (menu open)
+    if (g_paused.load() || hostStalled()) continue;  // the guest is held at a frame handoff (menu open, slow host frame)
     sched::postIrq([context](guest::Ctx& c) {
       maybeDumpXfb(retrace++);
       // MGTT_WATCH=addr[+words],...: log guest words when they change (checked once per retrace).
@@ -309,7 +319,7 @@ static void aiDmaThread() {
   auto next = steady_clock::now();
   uint64_t posted = 0;
   for (;;) {
-    if (!(g_dsp[0x36 / 2] & 0x8000) || g_paused.load()) {
+    if (!(g_dsp[0x36 / 2] & 0x8000) || g_paused.load() || hostStalled()) {
       std::this_thread::sleep_for(milliseconds(1));
       next = steady_clock::now();
       continue;

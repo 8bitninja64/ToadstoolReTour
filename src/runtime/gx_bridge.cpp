@@ -974,6 +974,7 @@ void Bridge::endFrame() {
   auto t0 = std::chrono::steady_clock::now();
   sumGuest += std::chrono::duration<double, std::milli>(t0 - lastEnd).count();
   m_dumpTextures = (dump && frameNo == dumpFirst) || ringTriggered;
+  hw::g_handoffSince.store(std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count());
   std::unique_lock lk(mutex);
   // Lockstep: wait for Aurora to finish the previous frame before handing over this one.
   cv.wait(lk, [&] { return consumed || shutdown; });
@@ -984,6 +985,7 @@ void Bridge::endFrame() {
   cv.notify_all();
   // ...and until it has consumed this one: it reads guest memory while processing.
   cv.wait(lk, [&] { return consumed || shutdown; });
+  hw::g_handoffSince.store(0);
   lastEnd = std::chrono::steady_clock::now();
   sumWait += std::chrono::duration<double, std::milli>(lastEnd - t0).count();
   static const bool perf = getenv("MGTT_PERF") != nullptr;

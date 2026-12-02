@@ -1,5 +1,6 @@
 # Functions replaced by host (HLE) implementations: <symbol or 0xADDR> [= HLE name]
 __OSInitAudioSystem
+OSPanic
 # OS threads / scheduler (src/runtime/hle_thread.cpp)
 OSCreateThread
 OSResumeThread
@@ -61,3 +62,4 @@ CARDSetStatusAsync
 !LoadFile = OverlayLoaded
 ?MemFree = OverlayFree
 ?MemFree2 = OverlayFree
+!THPVideoDecode = ThpDecodeResult

@@ -259,9 +259,16 @@ int resume(Thread* t) {
   return prev;
 }
 
+// MGTT_SCHED_LOG=<queue address>: log sleeps and wakeups on that thread queue (lost-wakeup hunting).
+static const uint32_t g_schedLogQueue = getenv("MGTT_SCHED_LOG") ? (uint32_t)strtoul(getenv("MGTT_SCHED_LOG"), nullptr, 16) : 0;
+
 void sleepOn(guest::Ctx& c, uint32_t queue) {
   (void)c;
   Thread* self = current();
+  if (queue == g_schedLogQueue) {
+    logf(LogLevel::Info, "sched: %08X sleeps on %08X (msr %X, irqDepth %d, irqs queued %d)", self->addr, queue, c.msr,
+         t_irqDepth, (int)g_irqQueued.load());
+  }
   std::unique_lock lk(g_m);
   self->state = State::Waiting;
   self->waitQueue = queue;
@@ -277,6 +284,12 @@ void wakeup(guest::Ctx& c, uint32_t queue) {
   (void)c;
   Thread* self = current();
   std::unique_lock lk(g_m);
+  if (queue == g_schedLogQueue) {
+    int n = 0;
+    for (Thread* t : g_threads) n += t->state == State::Waiting && t->waitQueue == queue;
+    logf(LogLevel::Info, "sched: wakeup %08X by %s %08X (irqDepth %d): %d waiting, running %08X", queue,
+         self == &g_idle ? "idle" : "thread", self->addr, t_irqDepth, n, g_running ? g_running->addr : 0);
+  }
   for (Thread* t : g_threads) {
     if (t->state == State::Waiting && t->waitQueue == queue) {
       t->state = State::Ready;

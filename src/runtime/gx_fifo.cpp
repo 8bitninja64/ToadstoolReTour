@@ -6,6 +6,7 @@
 #include "guest_sched.h"
 
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <vector>
 
@@ -239,14 +240,83 @@ void writeBurst() {
   else g_piFifoWptr = (g_piFifoWptr & 0x04000000) | (w + 32);
 }
 
+// --- CP FIFO breakpoint ----------------------------------------------------------------
+// GXEnableBreakPt arms a breakpoint at a FIFO address; when the GP's read pointer reaches that 32-byte
+// block it stops reading (SR bit 4) and, if enabled, raises the CP interrupt; it reads on only after the
+// CPU moves or disables the breakpoint. Mario Golf's video manager (DEMOInit2.c) parks each frame's
+// draw-done + display copy behind a breakpoint and releases it from the breakpoint / retrace callbacks,
+// so the frame is queued for display before its draw-done interrupt counts it: with a GP that never
+// stalled, a deferred frame counted early and the retrace callback panicked "queue_top: queue empty".
+// Bytes the GP has not read yet are held here (contiguous runs, with their FIFO addresses).
+// CP_CR bits: 0 = GP read enable, 1 = breakpoint enable, 4 = CPU/GP link, 5 = breakpoint interrupt.
+struct HeldRun {
+  uint32_t addr;
+  std::vector<uint8_t> bytes;
+};
+std::deque<HeldRun> g_held;
+uint32_t g_stallBlock = 0;
+
+bool bpEnabled() { return (g_cp[0x02 / 2] & 0x02) != 0; }
+uint32_t bpAddr() { return (((uint32_t)(g_cp[0x3E / 2] & 0x3FFF) << 16) | g_cp[0x3C / 2]) & 0x03FFFFE0; }
+uint32_t nextFifoAddr() { return (g_piFifoWptr & 0x03FFFFE0) + g_gatherLen; }  // where the next CPU byte goes
+
+void stallAtBreakpoint() {
+  if (g_cpBreakpointHit) return;
+  g_cpBreakpointHit = true;
+  g_stallBlock = bpAddr();
+  if (g_cp[0x02 / 2] & 0x20) raise(kInterruptCp);
+}
+
+void hold(uint32_t addr, const uint8_t* p, uint32_t n) {
+  if (!n) return;
+  if (!g_held.empty() && g_held.back().addr + g_held.back().bytes.size() == addr) {
+    g_held.back().bytes.insert(g_held.back().bytes.end(), p, p + n);
+  } else {
+    g_held.push_back({addr, std::vector<uint8_t>(p, p + n)});
+  }
+}
+
+// Bytes at FIFO address addr reach the GP: parsed now, or held behind the breakpoint.
+void feed(uint32_t addr, const uint8_t* p, uint32_t n) {
+  if (g_cpBreakpointHit || !g_held.empty()) return hold(addr, p, n);
+  if (bpEnabled()) {
+    uint32_t bp = bpAddr();
+    for (uint32_t k = 0; k < n; k++) {
+      if (((addr + k) & 0x03FFFFE0) == bp) {
+        if (k) gpReceive(p, k);
+        stallAtBreakpoint();
+        return hold(addr + k, p + k, n - k);
+      }
+    }
+  }
+  gpReceive(p, n);
+}
+
+void drainHeld() {
+  std::deque<HeldRun> runs;
+  runs.swap(g_held);
+  for (HeldRun& r : runs) feed(r.addr, r.bytes.data(), (uint32_t)r.bytes.size());
+}
+
 void wgpWrite(uint32_t v, int size) {
   uint8_t bytes[4];
   for (int i = 0; i < size; i++) bytes[i] = (uint8_t)(v >> (8 * (size - 1 - i)));
+  bool slow = bpEnabled() || g_cpBreakpointHit || !g_held.empty();
+  uint32_t addr = nextFifoAddr();
+  bool contiguous = true;  // a burst at the end of the ring wraps the address mid-write
   for (int i = 0; i < size; i++) {
+    if (nextFifoAddr() != addr + i) contiguous = false;
     g_gather[g_gatherLen++] = bytes[i];
     if (g_gatherLen == 32) writeBurst();
   }
-  if (gpReading()) gpReceive(bytes, (uint32_t)size);
+  if (!gpReading()) return;
+  if (!slow) {
+    gpReceive(bytes, (uint32_t)size);
+  } else if (contiguous) {
+    feed(addr, bytes, (uint32_t)size);
+  } else {
+    for (int i = 0; i < size; i++) feed(addr + i, bytes + i, 1);  // rare: per byte across the wrap
+  }
 }
 
 // --- MMIO ---------------------------------------------------------------------------
@@ -271,7 +341,7 @@ uint32_t cpRead(uint32_t off, int size) {
   // The GP is always caught up: idle, read pointer == write pointer, distance 0.
   uint32_t wptr = g_piFifoWptr & 0x03FFFFFF;
   switch (off) {
-  case 0x00: return 0x000C | (g_cpBreakpointHit ? 0x10 : 0);  // SR: read idle, command idle, breakpoint
+  case 0x00: return 0x000C | (g_cpBreakpointHit ? 0x10 : 0);  // SR: read idle, command idle, at breakpoint
   case 0x30: case 0x32: return 0;
   case 0x34: case 0x38: return size == 4 ? wptr : (wptr & 0xFFFF);
   case 0x36: case 0x3A: return wptr >> 16;
@@ -282,16 +352,16 @@ uint32_t cpRead(uint32_t off, int size) {
 void cpMmioWrite(uint32_t off, uint32_t v, int size) {
   reg16Write(g_cp, off, v, size);
   if ((off & 0x7F) != 0x02) return;
-  // CR: the GP has always consumed everything written so far, so an enabled breakpoint
-  // (bit 5) at or behind the write pointer is reached immediately; raise the CP
-  // interrupt (bit 1 enables it). Disabling the breakpoint clears the status.
-  uint16_t cr = g_cp[0x02 / 2];
-  if (!(cr & 0x20)) {
-    g_cpBreakpointHit = false;
-  } else if (!g_cpBreakpointHit) {
-    g_cpBreakpointHit = true;
-    if (cr & 0x02) raise(kInterruptCp);
-  }
+  // CR written. A stall ends when the breakpoint is disabled or moved (clearing only the interrupt
+  // enable, as __GXBreakPointHandler does, releases nothing); while reads are enabled the held bytes
+  // then reach the GP, possibly up to the next breakpoint. GXEnableBreakPt changes the address with
+  // reads disabled, so this happens at its final read-enable write, against the new address.
+  if (g_cpBreakpointHit && (!bpEnabled() || bpAddr() != g_stallBlock)) g_cpBreakpointHit = false;
+  if (!gpReading()) return;
+  if (!g_cpBreakpointHit && !g_held.empty()) drainHeld();
+  // Armed at the block the GP reads next (GXEnableBreakPt(write pointer)): it stops right there.
+  if (!g_cpBreakpointHit && g_held.empty() && bpEnabled() && (nextFifoAddr() & 0x03FFFFE0) == bpAddr())
+    stallAtBreakpoint();
 }
 
 uint32_t peRead(uint32_t off, int size) {
