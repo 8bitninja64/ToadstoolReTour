@@ -133,6 +133,15 @@ uint32_t commandSize(const uint8_t* p, uint32_t n) {
   }
 }
 
+// Bytes the command at p needs in total once its header is known (else the header length): the receiver
+// skips parse attempts until that much has arrived (big inline draws arrive 4 bytes per CPU write).
+uint32_t commandNeed(const uint8_t* p, uint32_t n) {
+  uint8_t op = p[0];
+  if (op == 0x10) return n >= 5 ? 5 + (field(be32(p + 1), 16, 16) + 1) * 4 : 5;
+  if (op >= 0x80 && op < 0xC0) return n >= 3 ? 3 + ((uint32_t)p[1] << 8 | p[2]) * vertexSize(op & 7) : 3;
+  return 1;  // small commands: parse on the next byte
+}
+
 // Recent commands, dumped when the parser meets an unknown opcode (desync diagnosis).
 struct RecentCmd {
   uint8_t bytes[12];
@@ -208,16 +217,21 @@ void parseBuffer(const uint8_t* p, uint32_t n, uint32_t* consumed, int depth) {
   *consumed = off;
 }
 
+uint32_t g_streamNeed = 0;  // g_stream holds an incomplete command needing this many bytes
+
 void gpReceive(const uint8_t* bytes, uint32_t n) {
   std::lock_guard lk(g_parseMutex);
   g_stats.bytes += n;
   g_stream.insert(g_stream.end(), bytes, bytes + n);
+  if (g_stream.size() < g_streamNeed) return;
   uint32_t used = 0;
   parseBuffer(g_stream.data(), (uint32_t)g_stream.size(), &used, 0);
   g_stream.erase(g_stream.begin(), g_stream.begin() + used);
+  g_streamNeed = g_stream.empty() ? 0 : commandNeed(g_stream.data(), (uint32_t)g_stream.size());
   if (g_stream.size() > 0x01000000) {
     LOG_ERROR("GX: %zu bytes waiting for a complete command (opcode %02X); dropping them", g_stream.size(), g_stream[0]);
     g_stream.clear();
+    g_streamNeed = 0;
   }
 }
 

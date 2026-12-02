@@ -1,6 +1,10 @@
 # Functions replaced by host (HLE) implementations: <symbol or 0xADDR> [= HLE name]
 __OSInitAudioSystem
 OSPanic
+# libc (byte loops in the game's GCC libc): src/runtime/hle_os.cpp
+memset
+memcpy
+memmove
 # OS threads / scheduler (src/runtime/hle_thread.cpp)
 OSCreateThread
 OSResumeThread

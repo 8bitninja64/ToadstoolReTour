@@ -4,6 +4,9 @@
 #include "gx_fifo.h"
 #include "guest_sched.h"
 
+#include <algorithm>
+#include <cstring>
+#include <unordered_map>
 #include <chrono>
 #include <csignal>
 #include <exception>
@@ -49,7 +52,15 @@ static guest::TraceRing* (*g_ringSource)() = nullptr;
 void setTraceRingSource(guest::TraceRing* (*source)()) { g_ringSource = source; }
 static guest::TraceRing* threadRing() { return g_ringSource ? g_ringSource() : &guest::t_trace; }
 
+#ifdef _WIN32
+static void* g_mainThreadHandle = nullptr;  // native handle of the "main" guest thread (profiler)
+void rememberMainThreadHandle();
+#endif
+
 void registerTraceRing(const char* name) {
+#ifdef _WIN32
+  if (!strcmp(name, "main")) rememberMainThreadHandle();
+#endif
   std::lock_guard lk(g_ringMutex);
   g_rings.emplace_back(name, threadRing());
 }
@@ -111,8 +122,39 @@ static void dumpNativeStack() {
          haveLine ? line.FileName : "", haveLine ? line.LineNumber : 0ul);
   }
 }
+void rememberMainThreadHandle() {
+  HANDLE h = nullptr;
+  DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &h, 0, FALSE, DUPLICATE_SAME_ACCESS);
+  g_mainThreadHandle = h;
+}
+
+// Native instruction pointer of the main guest thread (suspended briefly), 0 if unavailable.
+static uint64_t sampleMainThreadIp() {
+  HANDLE h = static_cast<HANDLE>(g_mainThreadHandle);
+  if (!h || SuspendThread(h) == (DWORD)-1) return 0;
+  CONTEXT ctx{};
+  ctx.ContextFlags = CONTEXT_CONTROL;
+  uint64_t ip = GetThreadContext(h, &ctx) ? ctx.Rip : 0;
+  ResumeThread(h);
+  return ip;
+}
+
+static void logNativeSymbol(uint64_t ip, double pct) {
+  HANDLE proc = GetCurrentProcess();
+  static bool symInit = SymInitialize(proc, nullptr, TRUE);
+  (void)symInit;
+  alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256];
+  auto* sym = reinterpret_cast<SYMBOL_INFO*>(buf);
+  sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+  sym->MaxNameLen = 255;
+  DWORD64 disp = 0;
+  bool ok = SymFromAddr(proc, ip, &disp, sym);
+  logf(LogLevel::Info, "profile native %5.1f%% %s", pct, ok ? sym->Name : "?");
+}
 #else
 static void dumpNativeStack() {}
+static uint64_t sampleMainThreadIp() { return 0; }
+static void logNativeSymbol(uint64_t, double) {}
 #endif
 
 #ifdef _WIN32
@@ -178,7 +220,70 @@ void installCrashHandler() {
 #endif
 }
 
+// MGTT_PROFILE=<delay s>[,<duration s>]: sample the main guest thread's ring (last entered function and
+// last loop back-edge) every ~1 ms and log the hottest addresses (where guest time goes).
+static void startProfiler() {
+  const char* s = getenv("MGTT_PROFILE");
+  if (!s) return;
+  int delay = atoi(s);
+  const char* comma = strchr(s, ',');
+  int duration = comma ? atoi(comma + 1) : 10;
+  std::thread([delay, duration] {
+    std::this_thread::sleep_for(std::chrono::seconds(delay));
+    guest::TraceRing* main = nullptr;
+    {
+      std::lock_guard lk(g_ringMutex);
+      for (auto& [name, ring] : g_rings)
+        if (!strcmp(name, "main")) main = ring;
+    }
+    if (!main) return;
+    std::unordered_map<uint32_t, uint32_t> fn, loop;
+    std::unordered_map<uint64_t, uint32_t> native;
+    uint32_t samples = 0;
+    auto end = std::chrono::steady_clock::now() + std::chrono::seconds(duration);
+    while (std::chrono::steady_clock::now() < end) {
+      uint32_t pos = main->pos;
+      fn[main->addr[(pos - 1) & 63]]++;
+      loop[main->loop]++;
+      if (uint64_t ip = sampleMainThreadIp()) native[ip]++;
+      samples++;
+      std::this_thread::sleep_for(std::chrono::microseconds(900));
+    }
+    auto top = [&](std::unordered_map<uint32_t, uint32_t>& m, const char* what) {
+      std::vector<std::pair<uint32_t, uint32_t>> v(m.begin(), m.end());
+      std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second > b.second; });
+      for (size_t i = 0; i < v.size() && i < 25; i++)
+        logf(LogLevel::Info, "profile %s %08X %5.1f%%", what, v[i].first, 100.0 * v[i].second / samples);
+    };
+    logf(LogLevel::Info, "profile: %u samples", samples);
+    top(fn, "fn");
+    top(loop, "loop");
+#ifdef _WIN32
+    // Native: aggregate by symbol (function) name.
+    std::unordered_map<std::string, uint32_t> byName;
+    {
+      HANDLE proc = GetCurrentProcess();
+      static bool symInit = SymInitialize(proc, nullptr, TRUE);
+      (void)symInit;
+      alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256];
+      auto* sym = reinterpret_cast<SYMBOL_INFO*>(buf);
+      for (auto& [ip, n] : native) {
+        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+        sym->MaxNameLen = 255;
+        DWORD64 disp = 0;
+        byName[SymFromAddr(proc, ip, &disp, sym) ? std::string(sym->Name) : std::string("?")] += n;
+      }
+    }
+    std::vector<std::pair<std::string, uint32_t>> nv(byName.begin(), byName.end());
+    std::sort(nv.begin(), nv.end(), [](auto& a, auto& b) { return a.second > b.second; });
+    for (size_t i = 0; i < nv.size() && i < 40; i++)
+      logf(LogLevel::Info, "profile native %5.1f%% %s", 100.0 * nv[i].second / samples, nv[i].first.c_str());
+#endif
+  }).detach();
+}
+
 void startWatchdog() {
+  startProfiler();
   const char* s = getenv("MGTT_WATCHDOG");
   if (!s) return;
   int secs = atoi(s);

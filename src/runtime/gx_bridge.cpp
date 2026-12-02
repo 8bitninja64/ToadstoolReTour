@@ -130,7 +130,9 @@ private:
     uint32_t base = 0, stride = 0;
     uint32_t emittedBase = 0, emittedSize = 0;  // the snapshot Aurora was last given
     const uint8_t* snapshot = nullptr;
+    uint32_t checkedFrame = ~0u, checkedSize = 0;  // fully compared against guest RAM in this frame
   } m_arrays[16];
+  uint32_t m_frameSerial = 0;
   Arena m_arena;
   void ensureArray(int i, uint32_t needed);
 
@@ -239,10 +241,29 @@ void Bridge::ensureArray(int i, uint32_t needed) {
   uint32_t phys = a.base & guest::kMemMask;
   uint32_t limit = phys < guest::kMem1Size ? guest::kMem1Size - phys : 0;
   if (needed > limit) needed = limit;
-  // Reuse the last snapshot while it covers the range and the game has not changed the data.
-  if (a.snapshot && a.emittedBase == a.base && needed <= a.emittedSize &&
-      memcmp(a.snapshot, hostPhys(phys), needed) == 0)
-    return;
+  // Reuse the last snapshot while it covers the range and the game has not changed the data. The full
+  // comparison runs once per array range per frame; later draws in the frame (thousands share the course's
+  // big arrays: full compares were a third of the guest thread's time) compare the head, the tail and
+  // spread samples, which catches a buffer the game refills between draws. MGTT_GX_FULLCHECK=1: always full.
+  if (a.snapshot && a.emittedBase == a.base && needed <= a.emittedSize) {
+    static const bool fullCheck = getenv("MGTT_GX_FULLCHECK") != nullptr;
+    const uint8_t* cur = hostPhys(phys);
+    if (!fullCheck && a.checkedFrame == m_frameSerial && needed <= a.checkedSize) {
+      auto same = [&](uint32_t off, uint32_t len) {
+        if (off >= needed) return true;
+        if (off + len > needed) len = needed - off;
+        return memcmp(a.snapshot + off, cur + off, len) == 0;
+      };
+      bool equal = same(0, 256) && same(needed > 256 ? needed - 256 : 0, 256);
+      const uint32_t step = needed / 64 + 1;
+      for (uint32_t off = 0; equal && off < needed; off += step) equal = same(off, 32);
+      if (equal) return;
+    } else if (memcmp(a.snapshot, cur, needed) == 0) {
+      a.checkedFrame = m_frameSerial;
+      a.checkedSize = needed;
+      return;
+    }
+  }
   if (needed > 0x01000000) LOG_ERROR("GX: vertex array %d needs %u bytes (base %08X stride %u)", i, needed, a.base, a.stride);
   uint32_t size = (needed + 255) & ~255u;
   if (a.emittedBase == a.base && size < a.emittedSize) size = a.emittedSize;
@@ -252,6 +273,8 @@ void Bridge::ensureArray(int i, uint32_t needed) {
   a.snapshot = m_arena.copy(hostPhys(phys), size);
   a.emittedBase = a.base;
   a.emittedSize = size;
+  a.checkedFrame = m_frameSerial;
+  a.checkedSize = size;
   aurora(GX_AURORA_LOAD_ARRAYBASE + i);
   put64((uint64_t)(uintptr_t)a.snapshot);
   put32(size);
@@ -891,6 +914,7 @@ void Bridge::endFrame() {
   }
   m_arrayBytes = m_arrayLoads = 0;
   m_invalidates = m_invalidatedBytes = 0;
+  m_frameSerial++;
   if (m_out.size() > 0x04000000) LOG_ERROR("GX: frame stream is %zu bytes", m_out.size());
   static uint32_t frameNo = 0;
   // MGTT_GX_DUMP=<frame>[,<count>[,<step>]]: save translated streams (+ textures of the first).
