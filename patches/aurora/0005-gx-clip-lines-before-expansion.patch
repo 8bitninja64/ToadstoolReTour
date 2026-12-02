@@ -1,0 +1,31 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+index 2d10095..82eecd1 100644
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -1023,8 +1023,14 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+   } else {
+     // GX_LINES / GX_LINESTRIP: expand line segment perpendicular to direction
+     vtxXfrAttrsPre +=
+-        "\n    let clip_a = vec4f(mv_pos_a, 1.0) * ubuf.proj;"
+-        "\n    let clip_b = vec4f(mv_pos_b, 1.0) * ubuf.proj;"
++        "\n    var clip_a = vec4f(mv_pos_a, 1.0) * ubuf.proj;"
++        "\n    var clip_b = vec4f(mv_pos_b, 1.0) * ubuf.proj;"
++        // Clip the segment to w > 0 before the screen-space expansion: an endpoint behind the camera
++        // divides by a negative w and the quad flips across the screen (hardware clips lines first).
++        "\n    let line_wmin = 1e-4;"
++        "\n    let line_culled = clip_a.w < line_wmin && clip_b.w < line_wmin;"
++        "\n    if (!line_culled && clip_a.w < line_wmin) { clip_a = mix(clip_a, clip_b, (line_wmin - clip_a.w) / (clip_b.w - clip_a.w)); }"
++        "\n    if (!line_culled && clip_b.w < line_wmin) { clip_b = mix(clip_b, clip_a, (line_wmin - clip_b.w) / (clip_a.w - clip_b.w)); }"
+         "\n    let ndc_a = clip_a.xy / clip_a.w;"
+         "\n    let ndc_b = clip_b.xy / clip_b.w;"
+         "\n    let viewport_scale = ubuf.render_viewport_size / max(ubuf.logical_viewport_size, vec2f(1.0));"
+@@ -1035,7 +1041,8 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+         "\n    let offset_px = perp_px * (line_width / 2.0) * select(-1.0, 1.0, (vidx & 1u) != 0u);"
+         "\n    let offset_ndc = (offset_px * 2.0) / ubuf.render_viewport_size;"
+         "\n    let clip_base = select(clip_a, clip_b, use_b);"
+-        "\n    out.pos = vec4f(clip_base.xy + offset_ndc * clip_base.w, clip_base.zw);";
++        "\n    out.pos = vec4f(clip_base.xy + offset_ndc * clip_base.w, clip_base.zw);"
++        "\n    if (line_culled) { out.pos = vec4f(2.0, 2.0, 0.5, 1.0); }";
+   }
+   vtxXfrAttrsPre += fmt::format(
+       "\n    let nrm_tmp = vec4f({}, 0.0) * ubuf.nrm_mtx[in_pnmtxidx];"

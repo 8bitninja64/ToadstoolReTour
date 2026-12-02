@@ -1,5 +1,16 @@
 # Progress
 
+## 2026-12-02 — session 1 (continued): gameplay
+Stage reached: **playable** (a full hole on the first course with scripted input; not yet full-play tested).
+Milestones (each verified by screenshots/logs, commits c94840c..da97d92):
+1. Overlay modules recompiled (22 code modules + leaf interpreter for 657 data modules), registered at load.
+2. Intro movies (THP): locked-cache DMA, global HID2, CP FIFO breakpoint stall (video manager pacing).
+3. Title screen, save creation, main menu, character select: ARAM DMA direction fix, card IDs from the disc,
+   host-side sync CARD wrappers, non-zero card serial (the game refused serial 0 as a failed card).
+4. Gameplay module C/L/V: a full hole (tee shot to putt). Aurora patches 0002-0004, cull-all draws dropped.
+Open: dark-blue wedge artifacts in gameplay; ~35 fps average over a 205 s run (load time included);
+save reload after the serial fix not yet re-verified; first-start compile does not yet extract overlay files.
+
 ## 2026-12-02 — session 1: project created, first boot
 Stage reached: **booted** (SDK init + first frames); not yet title/menu.
 

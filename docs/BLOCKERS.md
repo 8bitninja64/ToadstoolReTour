@@ -1,6 +1,6 @@
 # Blockers
 
-## B1 — run-time code overlays (open, critical)
+## B1 — run-time code overlays (RESOLVED 2026-12-02, see docs/OVERLAYS.md and recomp.py)
 - Symptom: `FATAL indirect call to unknown address 804725A8 (lr=8000CF74)` — 8000CF30 calls module_base+8
   of a module loaded into heap memory.
 - Evidence: MEM1 dump (MGTT_TRAP_DUMP) shows ~15 KB of code at 0x804725A0 with a small header; the bytes are
