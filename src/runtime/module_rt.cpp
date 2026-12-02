@@ -2,6 +2,8 @@
 // ctx.h, forwarded to the runtime that loaded the module.
 #include "module_abi.h"
 
+#include <cstdlib>
+
 #ifdef _WIN32
 #define MGTT_EXPORT extern "C" __declspec(dllexport)
 #else
@@ -29,8 +31,17 @@ uint32_t readSpr(Ctx& c, uint32_t spr, uint32_t pc) { return g_api->readSpr(c, s
 void writeSpr(Ctx& c, uint32_t spr, uint32_t v, uint32_t pc) { g_api->writeSpr(c, spr, v, pc); }
 void writeMsr(Ctx& c, uint32_t v) { g_api->writeMsr(c, v); }
 uint64_t timeBase() { return g_api->timeBase(); }
-void psqLoad(Ctx& c, int fd, uint32_t ea, int w, int i) { g_api->psqLoad(c, fd, ea, w, i); }
-void psqStore(Ctx& c, int fs, uint32_t ea, int w, int i) { g_api->psqStore(c, fs, ea, w, i); }
+// Paired-single loads/stores: float GQR types are inline in generated code (ctx.h psqLoadI), quantized
+// ones run here, in the module. MGTT_PSQ_SLOW=1 sends everything through the runtime (A/B).
+bool g_psqInline = true;
+void psqLoad(Ctx& c, int fd, uint32_t ea, int w, int i) {
+  if (BL_UNLIKELY(!g_psqInline)) return g_api->psqLoad(c, fd, ea, w, i);
+  psqLoadImpl(c, fd, ea, w, i);
+}
+void psqStore(Ctx& c, int fs, uint32_t ea, int w, int i) {
+  if (BL_UNLIKELY(!g_psqInline)) return g_api->psqStore(c, fs, ea, w, i);
+  psqStoreImpl(c, fs, ea, w, i);
+}
 void dcbzL(Ctx& c, uint32_t ea) { g_api->dcbzL(c, ea); }
 void rfi(Ctx& c) { g_api->rfi(c); }
 
@@ -45,5 +56,6 @@ MGTT_EXPORT const guest::GameModule* mgtt_module_init(const guest::RuntimeApi* a
   guest::g_lockedCache = api->lockedCache;
   guest::g_irqPendingPtr = api->irqPending;
   guest::g_moduleHle = api->hle;
+  if (const char* e = getenv("MGTT_PSQ_SLOW"); e && *e && *e != '0') guest::g_psqInline = false;
   return guest::builtinModule();
 }

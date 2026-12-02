@@ -427,7 +427,7 @@ class FuncGen:
         # --- paired-single loads/stores ----------------------------------
         if op in ('psq_l', 'psq_lu', 'psq_st', 'psq_stu'):
             ea = f'{RA0(ra)} + {hx(i.imm)}' if not op.endswith('u') else f'{R(ra)} + {hx(i.imm)}'
-            fn = 'psqLoad' if op.startswith('psq_l') else 'psqStore'
+            fn = 'psqLoadI' if op.startswith('psq_l') else 'psqStoreI'
             s = f'{{ uint32_t ea_ = {ea}; guest::{fn}(c, {rd}, ea_, {i.w}, {i.i}); '
             if op.endswith('u'):
                 s += f'{R(ra)} = ea_; '
@@ -436,7 +436,7 @@ class FuncGen:
         if op in ('psq_lx', 'psq_lux', 'psq_stx', 'psq_stux'):
             upd = 'ux' in op
             ea = f'{R(ra)} + {R(rb)}' if upd else f'{RA0(ra)} + {R(rb)}'
-            fn = 'psqLoad' if op.startswith('psq_l') else 'psqStore'
+            fn = 'psqLoadI' if op.startswith('psq_l') else 'psqStoreI'
             s = f'{{ uint32_t ea_ = {ea}; guest::{fn}(c, {rd}, ea_, {i.w}, {i.i}); '
             if upd:
                 s += f'{R(ra)} = ea_; '

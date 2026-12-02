@@ -142,6 +142,105 @@ BL_INLINE double asF64(uint64_t v) {
   return d;
 }
 
+// --- paired-single quantized loads/stores (psq_l / psq_st) ---------------------------------------
+// GQR scale fields are 6-bit signed: dequantize by 2^-scale, quantize by 2^scale (exact powers of two).
+BL_INLINE float psqDequant(uint32_t s) { return asF32((uint32_t)(127 - ((int32_t)(s << 26) >> 26)) << 23); }
+BL_INLINE float psqQuant(uint32_t s) { return asF32((uint32_t)(127 + ((int32_t)(s << 26) >> 26)) << 23); }
+BL_INLINE float psqClamp(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+// Full implementations (all GQR types), element 0 accessed before element 1.
+inline void psqLoadImpl(Ctx& c, int fd, uint32_t ea, int w, int i) {
+  const uint32_t g = c.gqr[i];
+  const float m = psqDequant((g >> 24) & 63);
+  float a, b = 1.0f;
+  switch ((g >> 16) & 7) {
+  case 4:
+    a = (float)rd8(ea) * m;
+    if (!w) b = (float)rd8(ea + 1) * m;
+    break;
+  case 5:
+    a = (float)rd16(ea) * m;
+    if (!w) b = (float)rd16(ea + 2) * m;
+    break;
+  case 6:
+    a = (float)(int8_t)rd8(ea) * m;
+    if (!w) b = (float)(int8_t)rd8(ea + 1) * m;
+    break;
+  case 7:
+    a = (float)(int16_t)rd16(ea) * m;
+    if (!w) b = (float)(int16_t)rd16(ea + 2) * m;
+    break;
+  default:
+    a = asF32(rd32(ea));
+    if (!w) b = asF32(rd32(ea + 4));
+    break;
+  }
+  c.f[fd].d = a;
+  c.ps1[fd] = b;
+}
+
+inline void psqStoreImpl(Ctx& c, int fs, uint32_t ea, int w, int i) {
+  const uint32_t g = c.gqr[i];
+  const float q = psqQuant((g >> 8) & 63);
+  const float v0 = (float)c.f[fs].d, v1 = (float)c.ps1[fs];
+  switch (g & 7) {
+  case 4:
+    wr8(ea, (uint8_t)psqClamp(v0 * q, 0.f, 255.f));
+    if (!w) wr8(ea + 1, (uint8_t)psqClamp(v1 * q, 0.f, 255.f));
+    break;
+  case 5:
+    wr16(ea, (uint16_t)psqClamp(v0 * q, 0.f, 65535.f));
+    if (!w) wr16(ea + 2, (uint16_t)psqClamp(v1 * q, 0.f, 65535.f));
+    break;
+  case 6:
+    wr8(ea, (uint8_t)(int8_t)psqClamp(v0 * q, -128.f, 127.f));
+    if (!w) wr8(ea + 1, (uint8_t)(int8_t)psqClamp(v1 * q, -128.f, 127.f));
+    break;
+  case 7:
+    wr16(ea, (uint16_t)(int16_t)psqClamp(v0 * q, -32768.f, 32767.f));
+    if (!w) wr16(ea + 2, (uint16_t)(int16_t)psqClamp(v1 * q, -32768.f, 32767.f));
+    break;
+  default:
+    wr32(ea, f32Bits(v0));
+    if (!w) wr32(ea + 4, f32Bits(v1));
+    break;
+  }
+}
+
+// What generated code calls: float GQR types (0-3) inline, quantized ones out of line.
+// g_psqInline is defined by the game module (MGTT_PSQ_SLOW=1 clears it: everything through the runtime).
+extern bool g_psqInline;
+BL_INLINE void psqLoadI(Ctx& c, int fd, uint32_t ea, int w, int i) {
+  if (BL_LIKELY(g_psqInline && !(c.gqr[i] & 0x00040000u))) {
+    if (w) {
+      c.f[fd].d = asF32(rd32(ea));
+      c.ps1[fd] = 1.0;
+    } else if (BL_UNLIKELY(isSlow(ea))) {
+      const uint32_t a = mmioRead(ea, 4);
+      const uint32_t b = mmioRead(ea + 4, 4);
+      c.f[fd].d = asF32(a);
+      c.ps1[fd] = asF32(b);
+    } else {
+      uint64_t v;
+      memcpy(&v, g_mem + (ea & kMemMask), 8);
+      v = bl_bswap64(v);
+      c.f[fd].d = asF32((uint32_t)(v >> 32));
+      c.ps1[fd] = asF32((uint32_t)v);
+    }
+    return;
+  }
+  psqLoad(c, fd, ea, w, i);
+}
+BL_INLINE void psqStoreI(Ctx& c, int fs, uint32_t ea, int w, int i) {
+  if (BL_LIKELY(g_psqInline && !(c.gqr[i] & 4u))) {
+    const uint32_t a = f32Bits((float)c.f[fs].d);
+    if (w) wr32(ea, a);
+    else wr64(ea, (uint64_t)a << 32 | f32Bits((float)c.ps1[fs]));  // slow path: ea, then ea + 4
+    return;
+  }
+  psqStore(c, fs, ea, w, i);
+}
+
 BL_INLINE uint32_t rotl(uint32_t v, uint32_t n) {
   n &= 31;
   return n ? (v << n) | (v >> (32 - n)) : v;
