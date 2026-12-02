@@ -241,7 +241,7 @@ static void aramDma() {
   if (toMain) memcpy(guest::ptr(0x80000000 | mm), g_aram + ar, len);
   else memcpy(g_aram + ar, guest::ptr(0x80000000 | mm), len);
   g_dsp[0x0A / 2] |= 0x20;  // ARINT
-  g_dsp[0x28 / 2] = 0;
+  g_dsp[0x28 / 2] &= 0x8000;  // length counted down to 0; the direction bit stays
   g_dsp[0x2A / 2] = 0;
   sched::postIrq([](guest::Ctx& c) {
     uint32_t handler = sched::callGuest(c, kGetInterruptHandler, {kInterruptDspAram});
@@ -404,7 +404,11 @@ static void dspWrite(uint32_t off, uint32_t v, int size) {
   } else {
     g_dsp[off / 2] = (uint16_t)v;
   }
-  if (off == 0x28 || off == 0x2A) aramDma();  // writing the count starts the DMA
+  // ARStartDMA writes the count register in 16-bit halves: direction (bit 31) and the length's high
+  // bits into 0x28 first, then the low half into 0x2A, which starts the transfer (a 32-bit write at 0x28
+  // starts it too). Starting on the 0x28 write ran a stale-length DMA and then lost the direction bit:
+  // ARAM -> main memory reads (Mario Golf's ARAM file cache) became writes and returned zeros.
+  if (off == 0x2A || (off == 0x28 && size == 4)) aramDma();
   if (off == 0x36 && (g_dsp[0x36 / 2] & 0x8000)) startAiDma();
   if (off == 0x02 || (off == 0x00 && size == 4)) mailToDsp(dsp32(0));
 }

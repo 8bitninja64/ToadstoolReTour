@@ -1,0 +1,23 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+index 2d10095..7cdcf3c 100644
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -1213,8 +1213,16 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+       vtxXfrAttrs += fmt::format("\n    var tc{} = vec4f({}, 1.0);", i, nbt_slice_local(NbtSlice::B));
+     } else if (tcg.src == GX_TG_TANGENT) {
+       vtxXfrAttrs += fmt::format("\n    var tc{} = vec4f({}, 1.0);", i, nbt_slice_local(NbtSlice::T));
+-    } else
+-      UNLIKELY FATAL("unhandled tcg src {}", underlying(tcg.src));
++    } else {
++      // A TEV stage sampling a texture coordinate beyond numTexGens: hardware does not compute it, the
++      // config here is default-constructed. Mario Golf: Toadstool Tour's menus do this; use zero coords.
++      static bool warned = false;
++      if (!warned) {
++        warned = true;
++        Log.warn("tcg {} has no texgen (src {}); using zero coordinates", i, underlying(tcg.src));
++      }
++      vtxXfrAttrs += fmt::format("\n    var tc{} = vec4f(0.0, 0.0, 1.0, 1.0);", i);
++    }
+     if (tcg.type == GX_TG_MTX2x4 || tcg.type == GX_TG_MTX3x4) {
+       if (info.indexAttr.test(GX_VA_TEX0MTXIDX + i)) {
+         vtxXfrAttrs += fmt::format("\n    var tc{0}_tmp = tc{0} * ubuf.postex_mtx[in_texmtxidx{0} / 3u];", i);

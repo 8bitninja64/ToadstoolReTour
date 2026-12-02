@@ -27,14 +27,19 @@ bool g_cardInit = false;
 void ensureInit() {
   if (g_cardInit) return;
   g_cardInit = true;
+  // The game's own codes from the disc header (boot info at 0x80000000): game name (4) + maker (2).
+  // Files are owned by these; a file under other codes reads back as a foreign save ("damaged").
+  char game[5] = {}, maker[3] = {};
+  memcpy(game, guest::ptr(0x80000000), 4);
+  memcpy(maker, guest::ptr(0x80000004), 2);
   // A card is "inserted" in slot A: Aurora treats a missing GCI folder as an empty slot.
   char path[1024];
-  if (aurora_card_get_path("GO3E", AURORA_CARD_GCI_DIRECTORY, 0, path, sizeof(path))) {
+  if (aurora_card_get_path(game, AURORA_CARD_GCI_DIRECTORY, 0, path, sizeof(path))) {
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::u8path(path), ec);
-    LOG_INFO("memory card A: %s", path);
+    LOG_INFO("memory card A: %s (game %s, maker %s)", path, game, maker);
   }
-  CARDInit("GO3E", "5D");
+  CARDInit(game, maker);
 }
 
 void callback(uint32_t cb, int32_t chan, int32_t result) {
