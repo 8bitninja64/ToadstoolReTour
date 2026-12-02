@@ -8,7 +8,7 @@
 
 namespace guest {
 
-constexpr uint32_t kModuleAbiVersion = 2;
+constexpr uint32_t kModuleAbiVersion = 3;
 
 // Runtime services the module's code calls (see ctx.h for their meaning).
 struct RuntimeApi {
@@ -39,6 +39,23 @@ struct SymbolEntry {
   uint32_t addr;
 };
 
+// A code module (overlay) the game loads at run time, recompiled from its disc file. Functions are keyed
+// by offset from the load address (relocatable) or from linkBase (fixed). The runtime confirms the module
+// it registers by comparing checkCount unrelocated code words.
+struct OverlayModule {
+  const char* tag;  // disc path letters, e.g. "CLV" for C/L/V
+  uint32_t fileId;  // the game's file id (odd = compressed)
+  uint32_t imageSize;
+  uint32_t linkBase;  // 0x80400000 for fixed modules, 0 for relocatable ones
+  uint32_t relocatable;
+  const FuncEntry* table;
+  uint32_t count;
+  uint32_t checkCount;
+  struct {
+    uint32_t offset, word;
+  } check[8];
+};
+
 // What a module provides.
 struct GameModule {
   uint32_t abiVersion;
@@ -51,6 +68,8 @@ struct GameModule {
   const char* dolHash;        // identifies the executable the module was built from
   const SymbolEntry* symbols;  // the runtime looks up SDK addresses by name (no per-game constants)
   uint32_t symbolCount;
+  const OverlayModule* overlays;  // code modules loaded at run time (overlay.cpp registers them)
+  uint32_t overlayCount;
 };
 
 // Exported by the module DLL. Returns nullptr if the ABI version does not match.

@@ -23,7 +23,7 @@ fi
 mkdir -p build/analysis
 python3 -I tools/recomp/analyze.py orig/main.dol build/analysis/functions.json
 python3 -I tools/recomp/recomp.py orig/main.dol build/analysis/functions.json config/sdk_symbols.txt,config/symbols.txt \
-  config/hooks.txt build/recomp_gen
+  config/hooks.txt build/recomp_gen config/overlays.txt orig/files
 cmake -S . -B "$bdir" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 cmake --build "$bdir" --target mgtt
 echo "built $bdir/ToadstoolReTour (run it with: $bdir/ToadstoolReTour --disc \"$disc\")"

@@ -150,6 +150,8 @@ void unloadGameModule() {
 
 const char* moduleDolHash() { return g_module ? g_module->dolHash : ""; }
 
+const GameModule* loadedModule() { return g_module; }
+
 uint32_t moduleSymbol(const char* name) {
   if (g_module) {
     for (uint32_t i = 0; i < g_module->symbolCount; i++) {

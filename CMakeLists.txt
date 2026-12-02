@@ -41,6 +41,7 @@ set(MGTT_RUNTIME_SOURCES
   src/runtime/hle_pad.cpp
   src/runtime/hle_thread.cpp
   src/runtime/hle_widescreen.cpp
+  src/runtime/overlay.cpp
   src/runtime/hw.cpp
   src/runtime/log.cpp
   src/runtime/memory.cpp

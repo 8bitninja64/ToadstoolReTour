@@ -1,0 +1,26 @@
+# Code modules (overlays) recompiled from the disc: <disc path> <fixed|reloc>   (docs/OVERLAYS.md)
+# Fixed modules are linked at 0x80400000 (one resident at a time); relocatable modules are placed by the
+# game's heap allocator. The other 657 relocatable files only hold tiny leaf functions (an entry that
+# returns a pointer to the module's data) and run in the runtime's leaf interpreter (overlay.cpp).
+C/L/V fixed   # 0xCF7 gameplay
+B/U/C fixed   # 0x95D
+A/T/J reloc   # 0x3EF
+A/T/M reloc   # 0x3F5
+B/K/J reloc
+B/L/Z reloc
+C/Q/A reloc   # 0xDD1, loaded by C/L/V
+C/Q/B reloc   # 0xDD3, loaded by C/L/V
+D/L/U reloc
+D/L/W reloc
+D/L/X reloc
+D/L/Y reloc
+D/M/A reloc
+D/M/D reloc
+D/M/E reloc
+D/M/F reloc
+D/M/I reloc
+D/M/K reloc
+D/M/M reloc
+D/M/O reloc
+D/M/S reloc
+D/M/T reloc

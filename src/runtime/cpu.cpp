@@ -24,70 +24,116 @@ static Fn searchTable(const FuncEntry* table, uint32_t size, uint32_t addr) {
   return nullptr;
 }
 
-// Run-time loaded code regions. Few (one per loaded module) and changed rarely (at module load/unload),
-// so a mutex-protected array; lookups only happen on indirect calls that miss the static table.
+// Run-time loaded code regions (overlay modules). Changed at module load/unload only; read on every
+// indirect call that misses the static table (C/L/V's virtual calls), so readers take no lock: writers
+// publish an immutable snapshot (copy-on-write) and old snapshots are kept (they are small and rare).
 namespace {
+struct DynSet {
+  int count = 0;
+  DynamicCode r[256];
+};
 std::mutex g_dynMutex;
-DynamicCode g_dyn[32];
-int g_dynCount = 0;
+std::atomic<const DynSet*> g_dynSet{new DynSet};
+
+void publish(const DynSet& next) { g_dynSet.store(new DynSet(next), std::memory_order_release); }
 }  // namespace
 
 void registerDynamicCode(const DynamicCode& code) {
   std::lock_guard lk(g_dynMutex);
-  for (int i = 0; i < g_dynCount; i++) {
-    if (g_dyn[i].base == code.base) {
-      g_dyn[i] = code;
-      return;
-    }
+  DynSet next;
+  const DynSet* cur = g_dynSet.load(std::memory_order_acquire);
+  for (int i = 0; i < cur->count; i++) {
+    const DynamicCode& d = cur->r[i];
+    if (d.base < code.base + code.size && code.base < d.base + d.size) continue;  // overlapped: gone
+    next.r[next.count++] = d;
   }
-  if (g_dynCount == 32) {
+  if (next.count == 256) {
     logf(LogLevel::Fatal, "too many run-time code regions");
     return;
   }
-  g_dyn[g_dynCount++] = code;
-  logf(LogLevel::Info, "code module %s at %08X (+%X, %u functions)", code.name, code.base, code.size, code.count);
+  next.r[next.count++] = code;
+  publish(next);
+  if (code.table) {
+    logf(LogLevel::Info, "code module %s at %08X (+%X, %u functions)", code.name, code.base, code.size, code.count);
+  } else {
+    LOG_DEBUG("leaf module %s at %08X (+%X)", code.name, code.base, code.size);
+  }
 }
 
 void unregisterDynamicCode(uint32_t base) {
   std::lock_guard lk(g_dynMutex);
-  for (int i = 0; i < g_dynCount; i++) {
-    if (g_dyn[i].base == base) {
-      g_dyn[i] = g_dyn[--g_dynCount];
-      return;
+  const DynSet* cur = g_dynSet.load(std::memory_order_acquire);
+  DynSet next;
+  bool found = false;
+  for (int i = 0; i < cur->count; i++) {
+    if (cur->r[i].base == base) {
+      found = true;
+      if (cur->r[i].table) LOG_DEBUG("code module %s at %08X unloaded", cur->r[i].name, base);
+      continue;
     }
+    next.r[next.count++] = cur->r[i];
   }
+  if (found) publish(next);
 }
 
-const DynamicCode* findDynamicCode(uint32_t addr) {
-  std::lock_guard lk(g_dynMutex);
-  for (int i = 0; i < g_dynCount; i++) {
-    if (addr - g_dyn[i].base < g_dyn[i].size) return &g_dyn[i];
+static const DynamicCode* findDyn(uint32_t addr) {
+  const DynSet* cur = g_dynSet.load(std::memory_order_acquire);
+  for (int i = 0; i < cur->count; i++) {
+    if (addr - cur->r[i].base < cur->r[i].size) return &cur->r[i];
   }
   return nullptr;
+}
+
+bool findDynamicCode(uint32_t addr, DynamicCode* out) {
+  const DynamicCode* d = findDyn(addr);
+  if (d && out) *out = *d;
+  return d != nullptr;
 }
 
 Fn lookupFunc(uint32_t addr) {
   if (Fn fn = searchTable(g_funcTable, g_funcTableSize, addr)) return fn;
-  if (const DynamicCode* d = findDynamicCode(addr)) return searchTable(d->table, d->count, addr - d->base);
+  if (const DynamicCode* d = findDyn(addr)) {
+    if (d->table) return searchTable(d->table, d->count, addr - d->tableBase);
+  }
   return nullptr;
 }
 
 void callIndirect(Ctx& c, uint32_t target) {
-  Fn fn = lookupFunc(target);
-  if (!fn) {
-    if (const DynamicCode* d = findDynamicCode(target)) {
-      logf(LogLevel::Fatal, "indirect call to %08X: offset %X in code module %s has no entry", target,
-           target - d->base, d->name);
-    } else if ((target & 0xFE000000u) == 0x80000000u && g_funcTableSize && target > g_funcTable[g_funcTableSize - 1].addr) {
-      logf(LogLevel::Fatal, "indirect call to %08X (lr=%08X): code loaded at run time (overlay) that no "
-           "recompiled module covers", target, c.lr);
-    } else {
-      logf(LogLevel::Fatal, "indirect call to unknown address %08X (lr=%08X)", target, c.lr);
-    }
-    trap(c, target, "bad indirect call");
+  if (Fn fn = searchTable(g_funcTable, g_funcTableSize, target)) {
+    fn(c);
     return;
   }
-  fn(c);
+  if (const DynamicCode* d = findDyn(target)) {
+    // MGTT_OVL_TRACE=<n>: log the first n calls into run-time loaded code.
+    static const int traceMax = getenv("MGTT_OVL_TRACE") ? atoi(getenv("MGTT_OVL_TRACE")) : 0;
+    static std::atomic<int> traced{0};
+    if (traceMax && traced.fetch_add(1) < traceMax) {
+      logf(LogLevel::Info, "ovl call %s+%X (%08X) lr=%08X r3=%08X", d->name, target - d->base, target, c.lr, c.r[3]);
+    }
+    if (!d->table) {
+      interpretLeaf(c, target);
+      return;
+    }
+    if (Fn fn = searchTable(d->table, d->count, target - d->tableBase)) {
+      if (!d->relocatable) {
+        fn(c);
+        return;
+      }
+      uint32_t saved = c.modBase;
+      c.modBase = d->base;
+      fn(c);
+      c.modBase = saved;
+      return;
+    }
+    logf(LogLevel::Fatal, "indirect call to %08X (lr=%08X): offset %X in code module %s has no entry", target,
+         c.lr, target - d->tableBase, d->name);
+  } else if ((target & 0xFE000000u) == 0x80000000u && g_funcTableSize && target > g_funcTable[g_funcTableSize - 1].addr) {
+    logf(LogLevel::Fatal, "indirect call to %08X (lr=%08X): code loaded at run time (overlay) that no "
+         "recompiled module covers", target, c.lr);
+  } else {
+    logf(LogLevel::Fatal, "indirect call to unknown address %08X (lr=%08X)", target, c.lr);
+  }
+  trap(c, target, "bad indirect call");
 }
 
 [[noreturn]] void fatalTrap(Ctx& c, uint32_t pc, const char* what) {

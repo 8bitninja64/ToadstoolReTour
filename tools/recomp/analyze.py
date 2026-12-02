@@ -56,6 +56,8 @@ class Analysis:
                 w = int.from_bytes(data[o:o + 4], 'big')
                 self.insns[addr + o] = decode(w, addr + o)
         self.text_ranges = [(a, a + len(d)) for _, a, d, _ in dol.text_sections()]
+        if hasattr(dol, 'patch_insns'):
+            dol.patch_insns(self.insns)
 
     def in_text(self, a):
         return any(lo <= a < hi for lo, hi in self.text_ranges)
@@ -274,6 +276,56 @@ class Analysis:
                     break
                 a += 4
         return seen
+
+
+class ModuleAnalysis(Analysis):
+    """Function discovery for an overlay module (mgmodule.ModuleImage). Relocatable modules seed it from
+    their relocation table: in-module REL24 targets, ADDR32 code pointers (vtables, callback tables) and
+    lis/addi pairs with module-relative LO16 relocations. Fixed modules (absolute, no relocations) use the
+    DOL heuristics restricted to the module, plus their entry stubs and constructor lists."""
+
+    def find_starts(self):
+        m = self.dol
+        if not m.relocatable:
+            starts = super().find_starts()
+        else:
+            starts = {m.entry: 'entry'}
+            self.data_ptrs, self.code_ptrs = set(), set()
+            for a, ins in self.insns.items():
+                if ins.op == 'b' and ins.lk and self.in_text(ins.target):
+                    starts.setdefault(ins.target, 'call')
+            for off, (kind, absolute, val) in m.relmap.items():
+                if absolute:
+                    continue
+                if kind == 'ADDR32' and off >= 8 and self.in_text(val) and val not in m.data_sites:
+                    w = m.word(val)
+                    if w and self.insns.get(val) is not None and self.insns[val].op != 'illegal':
+                        starts.setdefault(val, 'vptr')  # exact relocation info: trusted
+                elif kind == 'LO' and self.in_text(val) and val & 3 == 0:
+                    self.code_ptrs.add(val)
+        for s in m.stubs:
+            starts.setdefault(s, 'stub')
+        for t in m.ctor_dtor_targets():
+            if self.in_text(t):
+                starts.setdefault(t, 'ctor')
+        return starts
+
+    def coverage(self):
+        """Relocated instructions (HA/LO/SDA21/REL24) that no recovered function reaches: each one is a
+        function the analysis missed (or a relocation the recompiler would emit wrongly)."""
+        m = self.dol
+        if not m.relocatable:
+            return []
+        reach = set()
+        for f in self.funcs:
+            reach |= self._reachable(f['addr'], f['addr'] + f['size'])
+        return sorted(o for o, (k, _, _) in m.relmap.items() if k in ('HA', 'LO', 'SDA', 'REL24') and o not in reach)
+
+
+def analyze_module(image):
+    an = ModuleAnalysis(image)
+    funcs = an.run()
+    return an, funcs
 
 
 def main():

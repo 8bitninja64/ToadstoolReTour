@@ -1,1 +1,13 @@
 # Manually identified functions: <address> <name>
+# Overlay loader (docs/OVERLAYS.md)
+0x8000B214 LoadFile            # (id, u32* size, dest) -> buffer; decompress + relocate
+0x8001A85C MemFree             # (block)
+0x8001A7F0 MemFree2            # identical twin of MemFree
+0x8000A16C LzDecode
+0x80009FC8 ApplyRelocs
+0x80028240 LoadModule          # (id) -> base; runs the module's constructors
+0x8001BE70 LoadModuleAt        # (id, dest, max) fixed modules at 0x80400000
+0x8001BEC4 UnloadModule        # (base) runs destructors
+0x8000CF30 ModuleReq_CallEntry # calls base+8
+0x8001BBF0 FileIdToPath
+0x8001A670 MemAlloc

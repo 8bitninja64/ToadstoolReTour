@@ -28,7 +28,7 @@ if (-not $SkipRecomp) {
   if (-not (Test-Path "orig/main.dol")) { python -I tools/gcdisc.py $Disc orig; if ($LASTEXITCODE) { exit 1 } }
   New-Item -ItemType Directory -Force build/analysis | Out-Null
   python -I tools/recomp/analyze.py orig/main.dol build/analysis/functions.json; if ($LASTEXITCODE) { exit 1 }
-  python -I tools/recomp/recomp.py orig/main.dol build/analysis/functions.json config/sdk_symbols.txt,config/symbols.txt config/hooks.txt build/recomp_gen; if ($LASTEXITCODE) { exit 1 }
+  python -I tools/recomp/recomp.py orig/main.dol build/analysis/functions.json config/sdk_symbols.txt,config/symbols.txt config/hooks.txt build/recomp_gen config/overlays.txt orig/files; if ($LASTEXITCODE) { exit 1 }
 }
 
 $bdir = $BuildDir

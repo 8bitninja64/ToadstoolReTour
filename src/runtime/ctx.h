@@ -52,6 +52,9 @@ struct Ctx {
   uint32_t hid2;
   uint32_t srr0, srr1;
   void* thread;   // owning host thread state
+  // Load address of the relocatable overlay module whose code is running (set by callIndirect when it
+  // enters a registered module; recompiled module code adds it to module-relative addresses).
+  uint32_t modBase;
 };
 
 using Fn = void (*)(Ctx&);

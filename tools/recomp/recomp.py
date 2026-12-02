@@ -107,14 +107,24 @@ class FuncGen:
             parts.append(bit if bo & 8 else f'!{bit}')
         return pre, (' && '.join(parts) if parts else 'true')
 
+    def A(self, x):
+        """Guest-visible address of location x of this unit (module-relative in relocatable modules)."""
+        return f'(mb_ + {hx(x)})' if self.g.relocatable else hx(x)
+
+    def imm(self, i):
+        """Sign-extended 16-bit immediate / displacement, with module-relative LO16 relocations applied."""
+        r = self.g.relmap.get(i.addr)
+        if r and r[0] == 'LO' and not r[1]:
+            return f'(uint32_t)(int32_t)(int16_t)(mb_ + {hx(r[2])})'
+        return hx(i.imm)
+
     def branch_to(self, a, t, call):
         """Code that transfers control to t (not a call)."""
         if self.in_func(t):
             self.labels.add(t)
-            back = f'CHECK_IRQ(c, 0x{a:08X}u); ' if t <= a else ''
+            back = f'CHECK_IRQ(c, {self.A(a)}); ' if t <= a else ''
             return f'{back}goto L_{t:08X};'
-        name = self.g.callee(t, a)
-        return f'{name}(c); return;'
+        return f'{self.g.call(t, a)}; return;'
 
     def gen(self):
         g = self.g
@@ -130,17 +140,20 @@ class FuncGen:
             a += 4
         out = []
         name = g.fname(self.start)
+        post = g.posthooks.get(self.start)
+        mb = ['  const uint32_t mb_ = c.modBase; (void)mb_;'] if g.relocatable else []
         if self.entries:
-            out.append(f'static void body_{self.start:08X}(guest::Ctx& c, int entry) {{')
-            out.append(f'  GUEST_ENTER(0x{self.start:08X}u);')
+            out.append(f'static void body_{g.prefix}{self.start:08X}(guest::Ctx& c, int entry) {{')
+            out += mb
             out.append('  switch (entry) {')
             for k, t in enumerate(self.entries, 1):
                 out.append(f'  case {k}: goto L_{t:08X};')
             out.append('  default: break;')
             out.append('  }')
         else:
-            out.append(f'void {name}(guest::Ctx& c) {{')
-        out.append(f'  GUEST_ENTER(0x{self.start:08X}u);')
+            out.append(f'static void inner_{name}(guest::Ctx& c) {{' if post else f'void {name}(guest::Ctx& c) {{')
+            out += mb
+        out.append(f'  GUEST_ENTER({self.A(self.start)});')
         if self.start in g.prehooks:
             out.append(f'  c.r[0] = 0; HLE_{g.prehooks[self.start]}(c); if (c.r[0]) return;  // pre-hook')
         for ln in body:
@@ -156,9 +169,15 @@ class FuncGen:
             out.append(f'  {g.fname(nxt)}(c);')
         out.append('}')
         if self.entries:
-            out.append(f'void {name}(guest::Ctx& c) {{ body_{self.start:08X}(c, 0); }}')
+            head = f'static void inner_{name}' if post else f'void {name}'
+            out.append(f'{head}(guest::Ctx& c) {{ body_{g.prefix}{self.start:08X}(c, 0); }}')
             for k, t in enumerate(self.entries, 1):
-                out.append(f'void {g.fname(t)}(guest::Ctx& c) {{ body_{self.start:08X}(c, {k}); }}')
+                out.append(f'void {g.fname(t)}(guest::Ctx& c) {{ body_{g.prefix}{self.start:08X}(c, {k}); }}')
+        if post:
+            # Post-hook: the host function runs after the guest function returned, with r3 = its result and
+            # r4..r6 = its arguments r3..r5 (volatile registers: callers cannot rely on them after a call).
+            out.append(f'void {name}(guest::Ctx& c) {{ uint32_t a3_ = c.r[3], a4_ = c.r[4], a5_ = c.r[5]; '
+                       f'inner_{name}(c); c.r[4] = a3_; c.r[5] = a4_; c.r[6] = a5_; HLE_{post}(c); }}  // post-hook')
         return out
 
     # ------------------------------------------------------------------
@@ -174,14 +193,23 @@ class FuncGen:
             if i.rcbit:
                 E(f'guest::setCr0(c, {dst});')
 
+        rel = g.relmap.get(a)
+        if rel and rel[0] in ('HA', 'LO') and not rel[1]:
+            if rel[0] == 'HA':
+                ok = op == 'addis' and ra == 0
+            else:
+                ok = op == 'addi' or bool(LDST_RE.fullmatch(op) and not op.endswith('x'))
+            if not ok:
+                raise ValueError(f'{g.prefix}{a:08X}: {rel[0]} relocation on unsupported instruction {op}')
+
         # --- branches -------------------------------------------------
         if op == 'b':
             t = i.target
             if i.lk:
                 if t == nxt:
-                    E(f'c.lr = {hx(nxt)};')
+                    E(f'c.lr = {self.A(nxt)};')
                 else:
-                    E(f'c.lr = {hx(nxt)}; {g.callee(t, a)}(c);')
+                    E(f'c.lr = {self.A(nxt)}; {g.call(t, a)};')
             else:
                 E(self.branch_to(a, t, False))
             return
@@ -189,26 +217,26 @@ class FuncGen:
             pre, cnd = self.cond(rd, ra)
             t = i.target
             if i.lk:
-                E(f'{pre}if ({cnd}) {{ c.lr = {hx(nxt)}; {g.callee(t, a)}(c); }}')
+                E(f'{pre}if ({cnd}) {{ c.lr = {self.A(nxt)}; {g.call(t, a)}; }}')
             else:
                 E(f'{pre}if ({cnd}) {{ {self.branch_to(a, t, False)} }}')
             return
         if op == 'bclr':
             pre, cnd = self.cond(rd, ra)
             if i.lk:
-                E(f'{pre}if ({cnd}) {{ uint32_t t_ = c.lr; c.lr = {hx(nxt)}; guest::callIndirect(c, t_); }}')
+                E(f'{pre}if ({cnd}) {{ uint32_t t_ = c.lr; c.lr = {self.A(nxt)}; guest::callIndirect(c, t_); }}')
             else:
                 E(f'{pre}if ({cnd}) return;')
             return
         if op == 'bcctr':
             pre, cnd = self.cond(rd, ra)
             if i.lk:
-                E(f'{pre}if ({cnd}) {{ c.lr = {hx(nxt)}; guest::callIndirect(c, c.ctr); }}')
+                E(f'{pre}if ({cnd}) {{ c.lr = {self.A(nxt)}; guest::callIndirect(c, c.ctr); }}')
                 return
             jt = g.tables.get(a)
             if jt:
                 E(f'{pre}if ({cnd}) {{')
-                E('  switch (c.ctr) {')
+                E('  switch (c.ctr - mb_) {' if g.relocatable else '  switch (c.ctr) {')
                 for t in sorted(set(jt['targets'])):
                     E(f'  case {hx(t)}: {self.branch_to(a, t, False)}')
                 E('  default: guest::callIndirect(c, c.ctr); return;')
@@ -220,10 +248,13 @@ class FuncGen:
 
         # --- integer arithmetic ---------------------------------------
         if op == 'addi':
-            E(f'{R(rd)} = {RA0(ra)} + {hx(i.imm)};')
+            E(f'{R(rd)} = {RA0(ra)} + {self.imm(i)};')
             return
         if op == 'addis':
-            E(f'{R(rd)} = {RA0(ra)} + {hx(i.imm << 16)};')
+            if rel and rel[0] == 'HA' and not rel[1]:
+                E(f'{R(rd)} = ((mb_ + {hx(rel[2])} + 0x8000u) & 0xFFFF0000u);')
+            else:
+                E(f'{R(rd)} = {RA0(ra)} + {hx(i.imm << 16)};')
             return
         if op in ('addic', 'addic.'):
             E(f'{{ uint32_t a_ = {R(ra)}; {R(rd)} = a_ + {hx(i.imm)}; c.ca = {R(rd)} < a_; }}')
@@ -336,7 +367,7 @@ class FuncGen:
             if indexed:
                 ea = f'{R(ra)} + {R(rb)}' if upd else f'{RA0(ra)} + {R(rb)}'
             else:
-                ea = f'{R(ra)} + {hx(i.imm)}' if upd else f'{RA0(ra)} + {hx(i.imm)}'
+                ea = f'{R(ra)} + {self.imm(i)}' if upd else f'{RA0(ra)} + {self.imm(i)}'
             s = f'{{ uint32_t ea_ = {ea}; '
             if base in ld:
                 fn, cast, _ = ld[base]
@@ -447,7 +478,7 @@ class FuncGen:
             elif 912 <= i.spr <= 919:
                 E(f'{R(rd)} = c.gqr[{i.spr - 912}];')
             else:
-                E(f'{R(rd)} = guest::readSpr(c, {i.spr}, {hx(a)});')
+                E(f'{R(rd)} = guest::readSpr(c, {i.spr}, {self.A(a)});')
             return
         if op == 'mtspr':
             if i.spr == 8:
@@ -457,7 +488,7 @@ class FuncGen:
             elif 912 <= i.spr <= 919:
                 E(f'c.gqr[{i.spr - 912}] = {R(rd)};')
             else:
-                E(f'guest::writeSpr(c, {i.spr}, {R(rd)}, {hx(a)});')
+                E(f'guest::writeSpr(c, {i.spr}, {R(rd)}, {self.A(a)});')
             return
         if op == 'mftb':
             E(f'{R(rd)} = (uint32_t)(guest::timeBase() >> {32 if i.spr == 269 else 0});')
@@ -486,7 +517,7 @@ class FuncGen:
             E('guest::rfi(c); return;')
             return
         if op in ( 'tw', 'twi', 'illegal', 'eciwx', 'ecowx', 'lswx', 'stswx'):
-            E(f'guest::trap(c, {hx(a)}, "{op}");')
+            E(f'guest::trap(c, {self.A(a)}, "{op}");')
             return
 
         # --- floating point ----------------------------------------------
@@ -558,7 +589,7 @@ class FuncGen:
         if op.startswith('ps_'):
             self.paired(i)
             return
-        E(f'guest::trap(c, {hx(a)}, "unhandled {op}");')
+        E(f'guest::trap(c, {self.A(a)}, "unhandled {op}");')
 
     def paired(self, i):
         E = self.emit
@@ -635,9 +666,21 @@ def dol_hash(path):
 
 
 class Gen:
-    def __init__(self, dol, analysis, symbols, hooks):
+    """Generates one code unit: the DOL, or one overlay module (mgmodule.ModuleImage).
+
+    prefix names the unit's functions (f_ for the DOL, f_CLV_ / m_ATJ_ ... for overlays); externals maps
+    addresses outside the unit that may be called directly (DOL and fixed-module functions) to names.
+    Direct branches into the overlay window (code loaded at run time) become guest::callIndirect.
+    """
+    OVERLAY_WINDOW = (0x80400000, 0x81800000)
+
+    def __init__(self, dol, analysis, symbols, hooks, prefix='f_', externals=None):
         self.dol = dol
         self.dol_hash = ''
+        self.prefix = prefix
+        self.externals = externals or {}
+        self.relmap = getattr(dol, 'relmap', {})
+        self.relocatable = getattr(dol, 'relocatable', False)
         self.funcs = analysis['functions']
         self.tables = {int(k): v for k, v in analysis['jump_tables'].items()}
         self.symbols = symbols
@@ -647,20 +690,25 @@ class Gen:
             for o in range(0, len(data) - 3, 4):
                 w = int.from_bytes(data[o:o + 4], 'big')
                 self.insns[addr + o] = decode(w, addr + o)
+        if hasattr(dol, 'patch_insns'):
+            dol.patch_insns(self.insns)
         by_name = {v: k for k, v in symbols.items()}
         self.hooks = {}
-        self.prehooks = {}  # '?name = HLE': host check first, original body unless it sets r0 = 1
+        self.prehooks = {}   # '?name = HLE': host check first, original body unless it sets r0 = 1
+        self.posthooks = {}  # '!name = HLE': host function after the guest function returned
         for h in hooks:
             name, _, hle = (x.strip() for x in h.partition('='))
-            pre = name.startswith('?')
-            name = name.lstrip('?').strip()
+            kind = name[0] if name[0] in '?!' else ''
+            name = name.lstrip('?!').strip()
             addr = int(name, 16) if name.startswith('0x') else by_name.get(name)
             if addr is None:
                 print(f'warning: hook {name} has no address', file=sys.stderr)
                 continue
-            (self.prehooks if pre else self.hooks)[addr] = hle or symbols.get(addr) or f'fn_{addr:08X}'
+            table = {'?': self.prehooks, '!': self.posthooks, '': self.hooks}[kind]
+            table[addr] = hle or symbols.get(addr) or f'fn_{addr:08X}'
         self.sorted_starts = sorted(self.starts)
         self.extra_entries = {}
+        self.entry_set = set()
         self.unresolved = set()
         self._find_entries()
 
@@ -669,13 +717,13 @@ class Gen:
         k = bisect.bisect_right(self.sorted_starts, t) - 1
         if k < 0:
             return None
-        f = self.funcs_by_start(self.sorted_starts[k])
+        f = self.starts[self.sorted_starts[k]]
         if f['addr'] <= t < f['addr'] + f['size']:
             return f['addr']
         return None
 
-    def funcs_by_start(self, s):
-        return self.starts[s]
+    def _external(self, t):
+        return t in self.externals or self.OVERLAY_WINDOW[0] <= t < self.OVERLAY_WINDOW[1]
 
     def _find_entries(self):
         """Branches (not calls) into the middle of another function need entry points."""
@@ -692,44 +740,41 @@ class Gen:
                     if s <= t < e or t in self.starts:
                         continue
                     o = self.owner(t)
-                    if o is None:
-                        self.unresolved.add(t)
-                    else:
+                    if o is not None:
                         self.extra_entries.setdefault(o, set()).add(t)
+                        self.entry_set.add(t)
+                    elif not self._external(t):
+                        self.unresolved.add(t)
 
     def fname(self, a):
-        return f'f_{a:08X}'
+        return f'{self.prefix}{a:08X}'
 
-    def callee(self, t, frm):
-        if t in self.starts:
-            return self.fname(t)
-        for o, ents in self.extra_entries.items():
-            if t in ents:
-                return self.fname(t)
-        return f'/*unresolved {t:08X} from {frm:08X}*/guest_unresolved'
+    def call(self, t, frm):
+        """C++ statement calling guest address t (from frm), without the trailing ';'."""
+        if t in self.starts or t in self.entry_set:
+            return f'{self.fname(t)}(c)'
+        if t in self.externals:
+            return f'{self.externals[t]}(c)'
+        if self.OVERLAY_WINDOW[0] <= t < self.OVERLAY_WINDOW[1]:
+            return f'guest::callIndirect(c, {hx(t)})'
+        return f'/*unresolved {t:08X} from {frm:08X}*/guest_unresolved(c)'
 
     def all_entry_addrs(self):
-        out = set(self.starts)
-        for ents in self.extra_entries.values():
-            out |= ents
-        return sorted(out)
+        return sorted(set(self.starts) | self.entry_set)
 
-    def write(self, outdir):
-        os.makedirs(outdir, exist_ok=True)
-        entries = self.all_entry_addrs()
-        with open(os.path.join(outdir, 'recomp_funcs.h'), 'w', encoding='utf-8', newline='\n') as h:
-            h.write('// Generated by tools/recomp/recomp.py. Do not edit.\n#pragma once\n#include "ctx.h"\n\n')
-            for a in entries:
-                h.write(f'void {self.fname(a)}(guest::Ctx& c);\n')
-            h.write('void guest_unresolved(guest::Ctx& c);\n')
-            hle_names = sorted(set(self.hooks.values()) | set(self.prehooks.values()))
-            for n in hle_names:
-                h.write(f'void HLE_{n}(guest::Ctx& c);\n')
-        chunks = [[] for _ in range(FILES)]
+    def hle_names(self):
+        return set(self.hooks.values()) | set(self.prehooks.values()) | set(self.posthooks.values())
+
+    def decls(self):
+        return [f'void {self.fname(a)}(guest::Ctx& c);' for a in self.all_entry_addrs()]
+
+    def write_code(self, outdir, stem, nfiles):
+        nfiles = max(1, min(nfiles, len(self.funcs)))
+        chunks = [[] for _ in range(nfiles)]
         for k, f in enumerate(self.funcs):
-            chunks[k * FILES // len(self.funcs)].append(f)
+            chunks[k * nfiles // len(self.funcs)].append(f)
         for n, chunk in enumerate(chunks):
-            with open(os.path.join(outdir, f'recomp_{n:02d}.cpp'), 'w', encoding='utf-8', newline='\n') as out:
+            with open(os.path.join(outdir, f'{stem}_{n:02d}.cpp'), 'w', encoding='utf-8', newline='\n') as out:
                 out.write('// Generated by tools/recomp/recomp.py. Do not edit.\n#include "recomp_funcs.h"\n\n')
                 for f in chunk:
                     a = f['addr']
@@ -742,47 +787,135 @@ class Gen:
                             out.write(f'void {self.fname(t)}(guest::Ctx& c) {{ guest::trap(c, 0x{t:08X}u, "entry into HLE function"); }}\n')
                         continue
                     out.write('\n'.join(FuncGen(self, f).gen()) + '\n\n')
-        hle_names = sorted(set(self.hooks.values()) | set(self.prehooks.values()))
-        with open(os.path.join(outdir, 'recomp_table.cpp'), 'w', encoding='utf-8', newline='\n') as t:
-            t.write('// Generated by tools/recomp/recomp.py. Do not edit.\n#include "recomp_funcs.h"\n#include "module_abi.h"\n\n')
-            t.write('namespace {\nconst guest::FuncEntry kTable[] = {\n')
-            for a in entries:
-                t.write(f'  {{0x{a:08X}u, {self.fname(a)}}},\n')
-            t.write('};\n')
-            t.write('const char* const kHleNames[] = {\n')
-            for n in hle_names:
-                t.write(f'  "{n}",\n')
-            t.write('};\n')
-            t.write('guest::TraceRing* traceRing() { return &guest::t_trace; }\n')
-            named = sorted((n, a) for a, n in self.symbols.items() if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', n))
-            t.write('const guest::SymbolEntry kSymbols[] = {\n')
-            for n, a in named:
-                t.write(f'  {{"{n}", 0x{a:08X}u}},\n')
-            t.write('};\n')
-            t.write('const guest::GameModule kModule = {guest::kModuleAbiVersion, kTable, '
-                    f'{len(entries)}u, 0x{self.dol.entry:08X}u, kHleNames, {len(hle_names)}u, traceRing, "{self.dol_hash}", '
-                    f'kSymbols, {len(named)}u}};\n')
-            t.write('}  // namespace\n\nconst guest::GameModule* guest::builtinModule() { return &kModule; }\n')
-        # Module build: HLE calls go through the table the runtime hands over at load.
-        with open(os.path.join(outdir, 'recomp_hle.cpp'), 'w', encoding='utf-8', newline='\n') as h:
-            h.write('// Generated by tools/recomp/recomp.py. Do not edit. Module builds only.\n#include "recomp_funcs.h"\n\n')
-            h.write('namespace guest {\nextern const Fn* g_moduleHle;\n}\n\n')
-            for k, n in enumerate(hle_names):
-                h.write(f'void HLE_{n}(guest::Ctx& c) {{ guest::g_moduleHle[{k}](c); }}\n')
-        print(f'{len(self.funcs)} functions, {sum(len(v) for v in self.extra_entries.values())} extra entries, '
+
+    def report(self, label):
+        print(f'{label}: {len(self.funcs)} functions, {len(self.entry_set)} extra entries, '
               f'{len(self.hooks)} hooks, {len(self.unresolved)} unresolved targets')
         for u in sorted(self.unresolved)[:20]:
             print(f'  unresolved {u:08X}')
 
 
+def overlay_check_words(img, count=8):
+    """(offset, word) pairs of unrelocated, nonzero code words spread over the module, used by the runtime
+    to confirm that the module it registers is the one this code was generated from."""
+    sites = set(img.relmap)
+    cand = [o for o in range(8, img.text_end, 4)
+            if o not in sites and int.from_bytes(img.raw[o:o + 4], 'big') not in (0, 0x4E800020)]
+    if not cand:
+        return []
+    step = max(1, len(cand) // count)
+    return [(o, int.from_bytes(img.raw[o:o + 4], 'big')) for o in cand[::step][:count]]
+
+
+def load_overlays(path, files_dir):
+    """config/overlays.txt: '<path letters> <fixed|reloc>' per code module (e.g. 'C/L/V fixed')."""
+    import mgmodule
+    out = []
+    for line in open(path, encoding='utf-8'):
+        line = line.split('#')[0].split()
+        if len(line) < 2:
+            continue
+        rel_path, kind = line[0], line[1]
+        tag = rel_path.replace('/', '')
+        data = open(os.path.join(files_dir, *rel_path.split('/')), 'rb').read()
+        img = mgmodule.ModuleImage(tag, mgmodule.id_for_path(rel_path), data, fixed=(kind == 'fixed'))
+        out.append(img)
+    return out
+
+
+def write_all(outdir, dol_gen, overlays, nfiles_dol=FILES):
+    """overlays: [(ModuleImage, Gen)]"""
+    os.makedirs(outdir, exist_ok=True)
+    for f in os.listdir(outdir):
+        if f.startswith('recomp_') and f.endswith('.cpp'):
+            os.remove(os.path.join(outdir, f))  # stale chunks of a previous layout
+    gens = [dol_gen] + [g for _, g in overlays]
+    hle_names = sorted(set().union(*(g.hle_names() for g in gens)))
+    with open(os.path.join(outdir, 'recomp_funcs.h'), 'w', encoding='utf-8', newline='\n') as h:
+        h.write('// Generated by tools/recomp/recomp.py. Do not edit.\n#pragma once\n#include "ctx.h"\n\n')
+        for g in gens:
+            h.write('\n'.join(g.decls()) + '\n')
+        h.write('void guest_unresolved(guest::Ctx& c);\n')
+        for n in hle_names:
+            h.write(f'void HLE_{n}(guest::Ctx& c);\n')
+    dol_gen.write_code(outdir, 'recomp', nfiles_dol)
+    for img, g in overlays:
+        g.write_code(outdir, f'recomp_ovl_{img.tag}', max(1, len(img.raw) // 0x10000))
+    with open(os.path.join(outdir, 'recomp_table.cpp'), 'w', encoding='utf-8', newline='\n') as t:
+        t.write('// Generated by tools/recomp/recomp.py. Do not edit.\n#include "recomp_funcs.h"\n#include "module_abi.h"\n\n')
+        t.write('namespace {\nconst guest::FuncEntry kTable[] = {\n')
+        for a in dol_gen.all_entry_addrs():
+            t.write(f'  {{0x{a:08X}u, {dol_gen.fname(a)}}},\n')
+        t.write('};\n')
+        for img, g in overlays:
+            t.write(f'const guest::FuncEntry kTable_{img.tag}[] = {{\n')
+            for a in g.all_entry_addrs():
+                t.write(f'  {{0x{a - img.link_base:08X}u, {g.fname(a)}}},\n')
+            t.write('};\n')
+        t.write('const guest::OverlayModule kOverlays[] = {\n')
+        for img, g in overlays:
+            chk = overlay_check_words(img)
+            chk_s = ', '.join(f'{{0x{o:X}u, 0x{w:08X}u}}' for o, w in chk) or '{0, 0}'
+            t.write(f'  {{"{img.tag}", 0x{img.fid:X}u, 0x{img.size:X}u, 0x{img.link_base:08X}u, '
+                    f'{1 if img.relocatable else 0}u, kTable_{img.tag}, {len(g.all_entry_addrs())}u, '
+                    f'{len(chk)}u, {{{chk_s}}}}},\n')
+        if not overlays:
+            t.write('  {"", 0, 0, 0, 0, nullptr, 0, 0, {{0, 0}}},\n')
+        t.write('};\n')
+        t.write('const char* const kHleNames[] = {\n')
+        for n in hle_names:
+            t.write(f'  "{n}",\n')
+        t.write('};\n')
+        t.write('guest::TraceRing* traceRing() { return &guest::t_trace; }\n')
+        named = sorted((n, a) for a, n in dol_gen.symbols.items() if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', n))
+        t.write('const guest::SymbolEntry kSymbols[] = {\n')
+        for n, a in named:
+            t.write(f'  {{"{n}", 0x{a:08X}u}},\n')
+        t.write('};\n')
+        t.write('const guest::GameModule kModule = {guest::kModuleAbiVersion, kTable, '
+                f'{len(dol_gen.all_entry_addrs())}u, 0x{dol_gen.dol.entry:08X}u, kHleNames, {len(hle_names)}u, traceRing, '
+                f'"{dol_gen.dol_hash}", kSymbols, {len(named)}u, kOverlays, {len(overlays)}u}};\n')
+        t.write('}  // namespace\n\nconst guest::GameModule* guest::builtinModule() { return &kModule; }\n')
+    # Module build: HLE calls go through the table the runtime hands over at load.
+    with open(os.path.join(outdir, 'recomp_hle.cpp'), 'w', encoding='utf-8', newline='\n') as h:
+        h.write('// Generated by tools/recomp/recomp.py. Do not edit. Module builds only.\n#include "recomp_funcs.h"\n\n')
+        h.write('namespace guest {\nextern const Fn* g_moduleHle;\n}\n\n')
+        for k, n in enumerate(hle_names):
+            h.write(f'void HLE_{n}(guest::Ctx& c) {{ guest::g_moduleHle[{k}](c); }}\n')
+
+
 def main():
+    """recomp.py <main.dol> <functions.json> <symbol files> <hooks.txt> <outdir> [<overlays.txt> <files dir>]"""
+    import analyze
     dol = Dol(sys.argv[1])
     analysis = json.load(open(sys.argv[2], encoding='utf-8'))
     symbols = load_symbols(sys.argv[3])
     hooks = load_hooks(sys.argv[4])
+    outdir = sys.argv[5]
+    images = load_overlays(sys.argv[6], sys.argv[7]) if len(sys.argv) > 7 else []
     gen = Gen(dol, analysis, symbols, hooks)
     gen.dol_hash = dol_hash(sys.argv[1])
-    gen.write(sys.argv[5])
+    gen.report('main.dol')
+    externals = {a: gen.fname(a) for a in gen.starts}
+    # Fixed modules first: relocatable modules call fixed-module (C/L/V) functions directly.
+    overlays = []
+    fixed_names = {}
+    for img in sorted(images, key=lambda m: not m.fixed):
+        an = analyze.ModuleAnalysis(img)
+        funcs = an.run()
+        missed = an.coverage()
+        if missed:
+            raise SystemExit(f'{img.tag}: {len(missed)} relocated instructions outside recovered functions, '
+                             f'first {missed[0]:#x}')
+        tag = img.tag
+        g = Gen(img, {'functions': funcs, 'jump_tables': {str(k): v for k, v in an.tables.items()}}, {}, [],
+                prefix=(f'f_{tag}_' if img.fixed else f'm_{tag}_'),
+                externals=externals if img.fixed else {**externals, **fixed_names})
+        if img.fixed and tag == 'CLV':
+            fixed_names = {a: g.fname(a) for a in g.starts}
+        overlays.append((img, g))
+        g.report(f'{tag} ({"fixed" if img.fixed else "reloc"}, id {img.fid:#x})')
+    write_all(outdir, gen, overlays)
 
 
 if __name__ == '__main__':

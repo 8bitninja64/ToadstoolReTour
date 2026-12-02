@@ -57,3 +57,7 @@ CARDSetStatus
 CARDSetStatusAsync
 # CARDRenameAsync      (not in GFTE01: dead-stripped)
 # CARDGetSectorSize    (not in GFTE01: dead-stripped)
+# Overlay modules (src/runtime/overlay.cpp): register recompiled module code when the game loads it
+!LoadFile = OverlayLoaded
+?MemFree = OverlayFree
+?MemFree2 = OverlayFree
