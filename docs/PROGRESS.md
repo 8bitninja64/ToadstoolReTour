@@ -71,3 +71,7 @@ Open: overlays (blocker), unidentified GX library, Linux build not tried for thi
   Coin Attack, Speed Golf, Near-Pin, Side Games), plus Options/Records and Congo Canopy (7th course).
   Ring Attack and Coin Attack crashed on two C/L/V functions reached only through inline descriptors:
   the analyzer seeds those now.
+- Full 18-hole round (Lakitu, tournament, 40 min / 133,800 frames, A every 40 frames): all holes, leaderboard,
+  and on into the next round; no crash. Lessons (module CQB) run with the tutorial overlay. 3-player Stroke Play
+  runs (ports scripted with "@2").
+- Linux packaged release: tools/verify_linux.ps1 PASS under WSLg/lavapipe (first-start Zig compile 142 s).
