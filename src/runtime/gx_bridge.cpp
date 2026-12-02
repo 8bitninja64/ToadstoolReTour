@@ -495,6 +495,9 @@ void Bridge::draw(const uint8_t* p, uint32_t size) {
       return;
     }
   }
+  // Cull mode "all" (GEN_MODE bits 14-15 = 3) rasterizes nothing; WebGPU has no such mode (Aurora aborts
+  // building the pipeline). Mario Golf's gameplay module issues such draws.
+  if (field(m_genMode, 2, 14) == 3) return;
   // MGTT_GX_SKIPBLEND=<hex>: drop draws whose blend mode (BP 0x41 low 16 bits) matches (debugging).
   static const long skipBlend = getenv("MGTT_GX_SKIPBLEND") ? strtol(getenv("MGTT_GX_SKIPBLEND"), nullptr, 16) : -1;
   if (skipBlend >= 0 && (long)(m_bp41 & 0xFFFF) == skipBlend) return;
@@ -874,7 +877,7 @@ void Bridge::command(const uint8_t* p, uint32_t size) {
 }
 
 void Bridge::endFrame() {
-  if (m_arrayBytes > 0x02000000) {
+  if (m_arrayBytes > 0x00600000) {  // Aurora stages 8 MiB of storage (arrays) per frame
     static int reported = 0;
     if (reported++ < 20)
       LOG_ERROR("GX: frame uploads %llu MB of vertex arrays in %llu loads", (unsigned long long)(m_arrayBytes >> 20),

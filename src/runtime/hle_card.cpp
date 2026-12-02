@@ -183,6 +183,10 @@ HLE(CARDGetSerialNo) {
   if (!present(chan)) return ret(c, (uint32_t)CARD_RESULT_NOCARD);
   u64 serial = 0;
   s32 r = CARDGetSerialNo(chan, &serial);
+  // Aurora's GCI-folder card reports serial 0 (real cards XOR their flash ID: never 0). Mario Golf keeps
+  // the serial of a card that failed as 0 after a cold boot and refuses a card with that serial
+  // ("damaged"), so use a fixed non-zero serial per slot (stable across boots: saves stay valid).
+  if (r == CARD_RESULT_READY && serial == 0) serial = 0x4D47545400000000ull | (uint64_t)(chan + 1);
   guest::wr64(out, serial);
   ret(c, (uint32_t)r);
 }
@@ -226,6 +230,8 @@ HLE(CARDReadAsync) {
   uint32_t buf = arg(c, 1), cb = arg(c, 4);
   s32 len = (s32)arg(c, 2), off = (s32)arg(c, 3);
   s32 r = CARDRead(&fi, guest::ptr(buf), len, off);
+  LOG_DEBUG("CARDReadAsync file %d len %X off %X -> %d: %08X %08X %08X %08X", fi.fileNo, len, off, r,
+            guest::rd32(buf), guest::rd32(buf + 4), guest::rd32(buf + 8), guest::rd32(buf + 12));
   if (r == CARD_RESULT_READY) callback(cb, fi.chan, r);
   ret(c, (uint32_t)r);
 }
@@ -299,3 +305,50 @@ HLE(CARDGetSectorSize) {
   guest::wr32(arg(c, 1), size);
   ret(c, (uint32_t)r);
 }
+
+// Synchronous wrappers. In the SDK they call the async function with __CARDSyncCallback and then
+// __CARDSync, which waits on CARDGetResultCode; Aurora's result code is the card's last error, not this
+// operation's, so a successful read could report an earlier failure (Mario Golf: "card is damaged").
+// s32 CARDRead(CARDFileInfo*, void* buf, s32 length, s32 offset)
+HLE(CARDRead) {
+  CARDFileInfo fi = fileInfoFromGuest(arg(c, 0));
+  uint32_t buf = arg(c, 1);
+  s32 r = CARDRead(&fi, guest::ptr(buf), (s32)arg(c, 2), (s32)arg(c, 3));
+  LOG_DEBUG("CARDRead file %d len %X off %X -> %d", fi.fileNo, arg(c, 2), arg(c, 3), r);
+  ret(c, (uint32_t)r);
+}
+
+// s32 CARDCreate(s32 chan, const char* name, u32 size, CARDFileInfo*)
+HLE(CARDCreate) {
+  ensureInit();
+  s32 chan = (s32)arg(c, 0);
+  const char* name = guest::str(arg(c, 1));
+  uint32_t size = arg(c, 2), fiP = arg(c, 3);
+  if (!present(chan)) return ret(c, (uint32_t)CARD_RESULT_NOCARD);
+  CARDFileInfo fi{};
+  s32 r = CARDCreate(chan, name, size, &fi);
+  if (r == CARD_RESULT_READY) fileInfoToGuest(fiP, fi);
+  LOG_INFO("memory card: create '%s' (%u bytes) -> %d", name, size, r);
+  ret(c, (uint32_t)r);
+}
+
+// s32 CARDDelete(s32 chan, const char* name)
+HLE(CARDDelete) {
+  ensureInit();
+  s32 chan = (s32)arg(c, 0);
+  if (!present(chan)) return ret(c, (uint32_t)CARD_RESULT_NOCARD);
+  s32 r = CARDDelete(chan, guest::str(arg(c, 1)));
+  LOG_INFO("memory card: delete '%s' -> %d", guest::str(arg(c, 1)), r);
+  ret(c, (uint32_t)r);
+}
+
+// s32 CARDFormat(s32 chan)
+HLE(CARDFormat) {
+  ensureInit();
+  s32 chan = (s32)arg(c, 0);
+  if (!present(chan)) return ret(c, (uint32_t)CARD_RESULT_NOCARD);
+  s32 r = CARDFormat(chan);
+  LOG_INFO("memory card: format -> %d", r);
+  ret(c, (uint32_t)r);
+}
+

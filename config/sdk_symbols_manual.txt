@@ -8,3 +8,5 @@
 0x8004EF60 CARDMount high           # CARDMountAsync(..., __CARDSyncCallback) + __CARDSync
 0x80050AF4 CARDWrite high           # CARDWriteAsync(..., __CARDSyncCallback) + __CARDSync
 0x8003AC48 OSSetThreadPriority high  # OSThread.s after OSWakeupThread: __OSGetEffectivePriority, SetEffectivePriority, SelectThread
+0x800506EC CARDRead high            # CARDReadAsync(..., __CARDSyncCallback) + __CARDSync
+0x80050E64 CARDDelete high          # CARDDeleteAsync(..., __CARDSyncCallback) + __CARDSync

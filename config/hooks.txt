@@ -50,6 +50,11 @@ CARDOpen
 CARDClose
 CARDCreateAsync
 CARDReadAsync
+# sync wrappers: the recompiled __CARDSync would poll Aurora's sticky last error (CARDGetResultCode)
+CARDRead
+CARDCreate
+CARDDelete
+CARDFormat
 CARDWrite
 CARDWriteAsync
 CARDFastDeleteAsync

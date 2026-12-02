@@ -5,6 +5,9 @@
 #include "guest_sched.h"
 
 #include <chrono>
+#include <csignal>
+#include <exception>
+#include <string>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -83,6 +86,36 @@ void dumpAllTraces() {
 
 #ifdef _WIN32
 #include <windows.h>
+#include <dbghelp.h>
+#pragma comment(lib, "dbghelp.lib")
+
+// Native call stack of the calling thread with symbols (RelWithDebInfo PDBs), for abort()/terminate.
+static void dumpNativeStack() {
+  HANDLE proc = GetCurrentProcess();
+  static bool symInit = SymInitialize(proc, nullptr, TRUE);
+  (void)symInit;
+  void* frames[48];
+  USHORT n = CaptureStackBackTrace(1, 48, frames, nullptr);
+  alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256];
+  auto* sym = reinterpret_cast<SYMBOL_INFO*>(buf);
+  for (USHORT i = 0; i < n; i++) {
+    sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+    sym->MaxNameLen = 255;
+    DWORD64 disp = 0;
+    IMAGEHLP_LINE64 line{};
+    line.SizeOfStruct = sizeof(line);
+    DWORD ldisp = 0;
+    bool haveSym = SymFromAddr(proc, (DWORD64)frames[i], &disp, sym);
+    bool haveLine = SymGetLineFromAddr64(proc, (DWORD64)frames[i], &ldisp, &line);
+    logf(LogLevel::Error, "  #%u %p %s+%llX %s:%lu", i, frames[i], haveSym ? sym->Name : "?", (unsigned long long)disp,
+         haveLine ? line.FileName : "", haveLine ? line.LineNumber : 0ul);
+  }
+}
+#else
+static void dumpNativeStack() {}
+#endif
+
+#ifdef _WIN32
 
 static LONG WINAPI crashFilter(EXCEPTION_POINTERS* ep) {
   static volatile LONG once = 0;
@@ -104,7 +137,39 @@ static LONG WINAPI crashFilter(EXCEPTION_POINTERS* ep) {
 }
 #endif
 
+// abort() and std::terminate() (an uncaught C++ exception) end the process with a fast-fail that the
+// unhandled-exception filter never sees: log them with the guest traces first.
+static void onTerminate() {
+  const char* what = "no active exception";
+  std::string buf;
+  if (std::exception_ptr e = std::current_exception()) {
+    try {
+      std::rethrow_exception(e);
+    } catch (const std::exception& x) {
+      buf = std::string("std::exception: ") + x.what();
+      what = buf.c_str();
+    } catch (...) {
+      what = "non-std exception";
+    }
+  }
+  logf(LogLevel::Fatal, "std::terminate (%s)", what);
+  dumpNativeStack();
+  dumpCallTrace();
+  dumpAllTraces();
+  std::_Exit(3);
+}
+
+static void onAbort(int) {
+  logf(LogLevel::Fatal, "abort()");
+  dumpNativeStack();
+  dumpCallTrace();
+  dumpAllTraces();
+  std::_Exit(3);
+}
+
 void installCrashHandler() {
+  std::set_terminate(onTerminate);
+  std::signal(SIGABRT, onAbort);
 #ifdef _WIN32
   SetUnhandledExceptionFilter(crashFilter);
   // Leave room to report a stack overflow on the faulting thread.

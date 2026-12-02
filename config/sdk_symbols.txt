@@ -506,12 +506,14 @@
 0x800502BC __CARDSeek high exact lib=card src=melee_9d3d029:dolphin/card/CARDRead.s
 0x80050474 ReadCallback high exact lib=card src=melee_9d3d029:dolphin/card/CARDRead.s
 0x800505A4 CARDReadAsync high exact lib=card src=melee_9d3d029:dolphin/card/CARDRead.s
+0x800506EC CARDRead high manual lib=manual
 0x800507C0 WriteCallback high exact lib=card src=melee_9d3d029:dolphin/card/CARDWrite.s
 0x800509E0 CARDWriteAsync high exact lib=card src=melee_9d3d029:dolphin/card/CARDWrite.s
 0x80050AF4 CARDWrite high manual lib=manual
 0x80050B3C DeleteCallback high exact lib=card src=melee_9d3d029:dolphin/card/CARDDelete.s
 0x80050BE0 CARDFastDeleteAsync high exact lib=card src=prime_4196041:Dolphin/card/CARDDelete.s
 0x80050D54 CARDDeleteAsync high exact lib=card src=melee_9d3d029:dolphin/card/CARDDelete.s
+0x80050E64 CARDDelete high manual lib=manual
 0x80050EAC UpdateIconOffsets high exact lib=card src=melee_9d3d029:dolphin/card/CARDStat.s
 0x800510A4 CARDGetStatus high exact lib=card src=melee_9d3d029:dolphin/card/CARDStat.s
 0x800511D0 CARDSetStatusAsync high exact lib=card src=melee_9d3d029:dolphin/card/CARDStat.s
