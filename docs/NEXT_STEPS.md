@@ -5,7 +5,8 @@
    2026-12-02 analysis in docs/PROGRESS.md): fused Bridge::draw pass over indexed attributes, xxHash AVX2
    dispatch in Aurora, cheaper wgpWrite gather copies.
 2. Full-play testing: all 1P modes and 7 courses reached their first holes (2026-12-02). Multiplayer runs
-   (3-player Stroke Play; MGTT_INPUT "@2" for other ports). Left: Lessons, a full 18-hole round, unlock/save progression across sessions,
+   (3-player Stroke Play; MGTT_INPUT "@2" for other ports). Lessons and a full 18-hole round pass. Left: unlock/save progression
+   across sessions,
    rumble; GBA link is not supported.
 3. Linux: packaged release + first-start compile verified under WSLg (lavapipe). Left: Steam Deck hardware
    test, a real-GPU Linux run, tools/verify_distros.ps1 across distributions.
