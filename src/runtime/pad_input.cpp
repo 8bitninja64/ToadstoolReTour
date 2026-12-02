@@ -22,7 +22,8 @@ std::atomic<uint32_t> g_frame{0};
 std::atomic<bool> g_playersMatchSetup{false};
 uint32_t g_matchStart = 0;  // frame the players' match started (0: not yet)
 
-// MGTT_INPUT="<frame>:<BUTTON[+BUTTON]>[*<frames held>],..." on port 0, frames = VI retraces.
+// MGTT_INPUT="<frame>:<BUTTON[+BUTTON]>[*<frames held>][@<port 1-4>],..." (port 1 by default; a port named
+// anywhere counts as connected from the start), frames = VI retraces.
 // <frame> may also be m+<n> (n frames after the players' match started: gameplay input that must not
 // land in the menus when loading is slow) or <first>-m/<period> (every <period> frames from <first>
 // until the players' match starts: menu presses for however long the menus take).
@@ -31,11 +32,13 @@ struct Step {
   uint32_t frame, hold;
   uint16_t buttons;
   int8_t sx, sy;
+  uint8_t port = 0;
   bool afterMatch = false;   // frame counts from the players' match start
   uint32_t untilMatch = 0;   // repeat period until the players' match starts (0: once)
 };
 std::vector<Step> g_script;
 bool g_scriptLoaded = false;
+uint32_t g_scriptPorts = 0;  // bit per port the script drives
 
 void loadScript() {
   g_scriptLoaded = true;
@@ -58,6 +61,11 @@ void loadScript() {
       st.untilMatch = (uint32_t)atoi(item.c_str() + dash + 3);
     }
     std::string rest = item.substr(colon + 1);
+    if (size_t at = rest.find('@'); at != std::string::npos) {
+      int port = atoi(rest.c_str() + at + 1);
+      if (port >= 1 && port <= kPorts) st.port = (uint8_t)(port - 1);
+      rest = rest.substr(0, at);
+    }
     size_t star = rest.find('*');
     if (star != std::string::npos) {
       st.hold = (uint32_t)atoi(rest.c_str() + star + 1);
@@ -84,6 +92,7 @@ void loadScript() {
       if (b == "STICKRIGHT") st.sx = 100, found = true;
       if (!found && !b.empty()) LOG_WARN("MGTT_INPUT: unknown button '%s'", b.c_str());
     }
+    g_scriptPorts |= 1u << st.port;
     g_script.push_back(st);
   }
   LOG_INFO("scripted input: %zu steps", g_script.size());
@@ -108,7 +117,8 @@ void read(Pad pads[kPorts]) {
     g_matchStart = f;
     LOG_INFO("scripted input: players' match from frame %u", f);
   }
-  pads[0].err = 0;
+  for (int p = 0; p < kPorts; p++)
+    if (g_scriptPorts >> p & 1) pads[p].err = 0;
   for (const Step& st : g_script) {
     uint32_t at = st.frame;
     if (st.afterMatch) {
@@ -119,13 +129,14 @@ void read(Pad pads[kPorts]) {
       at = f - (f - st.frame) % st.untilMatch;
     }
     if (f >= at && f < at + st.hold) {
-      pads[0].button |= st.buttons;
-      if (st.sx) pads[0].stickX = st.sx;
-      if (st.sy) pads[0].stickY = st.sy;
-      if (st.buttons & 0x0100) pads[0].analogA = 0xFF;
-      if (st.buttons & 0x0200) pads[0].analogB = 0xFF;
-      if (st.buttons & 0x0040) pads[0].triggerL = 0xFF;
-      if (st.buttons & 0x0020) pads[0].triggerR = 0xFF;
+      Pad& pad = pads[st.port];
+      pad.button |= st.buttons;
+      if (st.sx) pad.stickX = st.sx;
+      if (st.sy) pad.stickY = st.sy;
+      if (st.buttons & 0x0100) pad.analogA = 0xFF;
+      if (st.buttons & 0x0200) pad.analogB = 0xFF;
+      if (st.buttons & 0x0040) pad.triggerL = 0xFF;
+      if (st.buttons & 0x0020) pad.triggerR = 0xFF;
     }
   }
 }
