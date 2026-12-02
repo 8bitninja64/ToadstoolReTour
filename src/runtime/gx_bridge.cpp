@@ -192,6 +192,7 @@ private:
   uint32_t m_tevC0 = 0, m_tevA0 = 0;  // BP C0/C1 (MGTT_GX_PAINT)
   uint32_t m_bpShadow[256] = {};       // last value of every BP register (debug overrides restore it)
   uint32_t m_drawInFrame = 0;
+  std::vector<uint8_t> m_skipBuf;  // draw() with skipped (index 0xFFFF) vertices removed
   uint32_t m_genMode = 0, m_bp40 = 0, m_bp41 = 0, m_bpF3 = 0, m_bp42 = 0, m_bp43 = 0;
   std::unordered_map<uint64_t, uint32_t> m_blendHist;
   std::deque<std::pair<uint32_t, std::vector<uint8_t>>> m_ring;  // MGTT_GX_RING
@@ -540,6 +541,41 @@ void Bridge::cp(uint8_t reg, uint32_t v, const uint8_t* raw) {
 }
 
 void Bridge::draw(const uint8_t* p, uint32_t size) {
+  // A vertex whose position index is all ones (0xFF / 0xFFFF) is skipped by the hardware vertex loader:
+  // the primitive goes on with the next vertex. Mario Golf pads character strips with such vertices;
+  // drawn, they read far past the position array (a wedge from Mario across the screen in swings).
+  {
+    gxfifo::Attr attrs[gxfifo::kNumAttrs];
+    gxfifo::vertexLayout(p[0] & 7, attrs);
+    const gxfifo::Attr& pos = attrs[gxfifo::kAttrPos];
+    static const bool noSkip = getenv("MGTT_GX_NOSKIP") != nullptr;  // A/B: draw skipped vertices
+    if (pos.type >= 2 && !noSkip) {
+      uint32_t n = (uint32_t)p[1] << 8 | p[2], offset = 0, stride = 0;
+      for (int i = 0; i < gxfifo::kNumAttrs; i++) {
+        if (i < gxfifo::kAttrPos) offset += attrs[i].size;
+        stride += attrs[i].size;
+      }
+      auto skipped = [&](const uint8_t* v) {
+        return pos.type == 2 ? v[offset] == 0xFF : v[offset] == 0xFF && v[offset + 1] == 0xFF;
+      };
+      uint32_t first = 0;
+      while (first < n && !skipped(p + 3 + first * stride)) first++;
+      if (first < n && 3 + n * stride <= size) {
+        m_skipBuf.assign(p, p + 3 + first * stride);
+        uint32_t kept = first;
+        for (uint32_t k = first + 1; k < n; k++) {
+          const uint8_t* v = p + 3 + k * stride;
+          if (skipped(v)) continue;
+          m_skipBuf.insert(m_skipBuf.end(), v, v + stride);
+          kept++;
+        }
+        m_skipBuf[1] = (uint8_t)(kept >> 8);
+        m_skipBuf[2] = (uint8_t)kept;
+        p = m_skipBuf.data();
+        size = (uint32_t)m_skipBuf.size();
+      }
+    }
+  }
   // Too few vertices for the primitive draws nothing on hardware; Aurora would underflow its
   // primitive count (a 0-vertex strip allocated an 8 GB index buffer).
   {
