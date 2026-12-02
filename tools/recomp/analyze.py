@@ -7,6 +7,7 @@ text sections into contiguous functions and recovers bctr jump tables.
 Usage: python -I analyze.py <main.dol> <out.json>
 """
 import bisect
+import struct
 import json
 import sys
 import os
@@ -288,6 +289,15 @@ class ModuleAnalysis(Analysis):
         m = self.dol
         if not m.relocatable:
             starts = super().find_starts()
+            # Inline function descriptors: a word holding the address 8 bytes on (the code right after it),
+            # then the code's end address. The game calls through them (C/L/V 0x804C9150/0x804C91A8: Ring Attack
+            # and Coin Attack handlers), and nothing else references those functions.
+            base, img = m.link_base, m.image
+            for i in range(0, m.text_end - 8, 4):
+                start, end = struct.unpack_from('>II', img, i)
+                if start == base + i + 8 and start < end <= base + m.text_end and (end - start) % 4 == 0 \
+                        and self.insns.get(start) is not None and self.insns[start].op != 'illegal':
+                    starts.setdefault(start, 'descriptor')
         else:
             starts = {m.entry: 'entry'}
             self.data_ptrs, self.code_ptrs = set(), set()
