@@ -213,6 +213,18 @@ static void viRetraceThread() {
           }
         }
       }
+      // MGTT_POKE=addr=value[/8|/16],...: write guest memory every retrace (tests: unlock flags etc.,
+      // like a constant-write Action Replay code; 32-bit unless /8 or /16).
+      static const char* poke = getenv("MGTT_POKE");
+      for (const char* q = poke; q && *q; q = strchr(q, ',') ? strchr(q, ',') + 1 : nullptr) {
+        char* end = nullptr;
+        uint32_t a = (uint32_t)strtoul(q, &end, 16);
+        if (*end != '=') break;
+        uint32_t v = (uint32_t)strtoul(end + 1, &end, 16), bits = *end == '/' ? (uint32_t)strtoul(end + 1, nullptr, 10) : 32;
+        if (bits == 8) guest::wr8(a, (uint8_t)v);
+        else if (bits == 16) guest::wr16(a, (uint16_t)v);
+        else guest::wr32(a, v);
+      }
       padinput::tick();
       uint32_t handler = sched::callGuest(c, kGetInterruptHandler, {kInterruptVI});
       if (!handler) return;
