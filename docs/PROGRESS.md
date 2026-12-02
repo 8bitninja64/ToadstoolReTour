@@ -56,3 +56,14 @@ Open: overlays (blocker), unidentified GX library, Linux build not tried for thi
   reaches gameplay with all of the above.
 - Measuring: guest ms (MGTT_PERF) includes pacing waits; compare per-thread CPU time instead once the game
   runs at the display rate.
+
+## 2026-12-02 (full-play testing)
+- Isolated parallel test instances: own working dir (build/shots) + own APPDATA (Aurora now takes the app's
+  user folder, so the memory card follows). MGTT_POKE writes the Action Replay unlock flags every retrace
+  (8022A3CE=FFFF/16 tours, 8022A3CC=FFFF/16 players): full roster and all tours/modes reachable.
+- Star Tournament hole 1 on all six courses (Lakitu, Cheep Cheep, Sands, Blooper, Peach's, Bowser): plays;
+  course modules DLU (Sands, reloaded per hole), BKJ (Peach's) load and run. Sands holes 1-2 completed.
+- Fixed: Blooper Bay used GX texture preloading (TMEM); the bridge read stale RAM (noise HUD, blue block on
+  the meter, striped greens). TMEM is modelled now (mips alternate banks).
+- Scripted input: long putts need A every <=40 frames (with 80 the meter runs out and cancels: looked like
+  a freeze). Menus ignore input during their opening animation.

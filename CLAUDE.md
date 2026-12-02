@@ -91,6 +91,9 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   Measure CPU per thread (Process.Threads TotalProcessorTime), not MGTT_PERF guest ms (includes pacing).
 - Debug: MGTT_PROFILE=<delay>,<secs> (+MGTT_PROFILE_CHAIN=1), MGTT_OVL_TRACE, MGTT_THP_LOG, MGTT_DVD_LOG,
   MGTT_SCHED_LOG=<queue>, MGTT_TRAP_DUMP, ?func = ArgLog debug pre-hook; abort/terminate print a native stack.
+- Texture preloading (BP 0x60-0x63) is modelled in the bridge (TMEM copy; MGTT_GX_PRELOADLOG=1, MGTT_GX_NOPRELOAD=1).
+- Test unlocks: MGTT_POKE=8022A3CE=FFFF/16,8022A3CC=FFFF/16 (all tours/modes and characters). Isolated runs: set
+  APPDATA (Windows) to a scratch folder with a copy of Card A/settings/caches, and run from a scratch working dir.
 - Test inputs: MGTT_INPUT="900:START,1000:START,1100:A,1180:A,..." reaches a round on hole 1 (~36 s);
   delete %APPDATA%/Toadstool ReTour/USA/Card A for the first-boot save path.
 
