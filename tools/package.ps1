@@ -21,6 +21,7 @@ Put "$bin/ToadstoolReTour.exe" "ToadstoolReTour.exe"
 Get-ChildItem "$bin/*.dll" | Where-Object { $_.Name -ne "mgtt_game.dll" } | ForEach-Object { Put $_.FullName $_.Name }
 foreach ($f in "tools/make_module.ps1", "tools/vsenv.ps1", "tools/gcdisc.py",
                "tools/recomp/analyze.py", "tools/recomp/dol.py", "tools/recomp/ppc.py", "tools/recomp/recomp.py",
+               "tools/recomp/mgmodule.py", "config/overlays.txt", "config/code_ranges.txt",
                "config/hooks.txt", "config/sdk_symbols.txt", "config/symbols.txt",
                "src/runtime/ctx.h", "src/runtime/func_table.h", "src/runtime/module_abi.h", "src/runtime/module_rt.cpp",
                "README.md") {

@@ -72,6 +72,7 @@ static const char* kModuleTool = "tools/make_module.sh";
 static std::string buildInputsStamp() {
   const char* inputs[] = {"tools/recomp/analyze.py", "tools/recomp/recomp.py", "tools/recomp/dol.py",
                           "tools/recomp/ppc.py",     "tools/gcdisc.py",        "config/hooks.txt",
+                          "tools/recomp/mgmodule.py", "config/overlays.txt",   "config/code_ranges.txt",
                           "config/sdk_symbols.txt",  "config/symbols.txt",     "src/runtime/ctx.h",
                           "src/runtime/func_table.h", "src/runtime/module_abi.h", "src/runtime/module_rt.cpp",
 #ifndef _WIN32
@@ -87,6 +88,42 @@ static std::string buildInputsStamp() {
     all.append(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
   }
   return dolHash(reinterpret_cast<const uint8_t*>(all.data()), all.size());
+}
+
+// The code modules (overlays) the recompiler translates besides main.dol (config/overlays.txt: one disc
+// path per line, e.g. "C/L/V fixed"), copied from the disc to <dir>/files/<path>.
+static bool writeOverlayFiles(const std::string& dir, std::string* error) {
+  std::ifstream list(exeDirPath() / "config" / "overlays.txt");
+  if (!list) return true;  // a development build without the package layout: nothing to copy
+  std::string line;
+  while (std::getline(list, line)) {
+    line = line.substr(0, line.find('#'));
+    size_t b = line.find_first_not_of(" \t\r");
+    if (b == std::string::npos) continue;
+    std::string path = line.substr(b, line.find_first_of(" \t\r", b) - b);
+    const DiscFile* f = nullptr;
+    for (const DiscFile& df : g_disc.files())
+      if (df.path == path) f = &df;
+    if (!f) {
+      *error = "the disc has no " + path;
+      return false;
+    }
+    std::vector<uint8_t> data(f->size);
+    if (!g_disc.read(f->offset, data.data(), f->size)) {
+      *error = "cannot read " + path + " from the disc";
+      return false;
+    }
+    std::filesystem::path out = std::filesystem::u8path(dir + "/files/" + path);
+    std::error_code ec;
+    std::filesystem::create_directories(out.parent_path(), ec);
+    std::ofstream o(out, std::ios::binary);
+    o.write(reinterpret_cast<const char*>(data.data()), (std::streamsize)data.size());
+    if (!o) {
+      *error = "cannot write " + std::string(reinterpret_cast<const char*>(out.u8string().c_str()));
+      return false;
+    }
+  }
+  return true;
 }
 
 static std::string readSmallFile(const std::string& path) {
@@ -201,6 +238,8 @@ bool bootFromArgs(int argc, char** argv, BootOptions* opts) {
     out.close();
     std::filesystem::rename(std::filesystem::u8path(dolPath + ".tmp"), std::filesystem::u8path(dolPath), ec);
     if (!out || ec) return fail("cannot write " + dolPath);
+    std::string ovlError;
+    if (!writeOverlayFiles(opts->userDir + "/module_build", &ovlError)) return fail("overlay modules: " + ovlError);
     std::filesystem::remove(std::filesystem::u8path(built + ".stamp"), ec);
     if (!opts->buildModule(dolPath, built)) return false;  // it reported why
     loaded = tryLoad(built);

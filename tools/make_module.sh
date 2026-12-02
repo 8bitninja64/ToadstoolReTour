@@ -67,8 +67,16 @@ case $src in
 esac
 python3 -I tools/recomp/analyze.py "$dol" "$work/functions.json"
 echo "# Translating the game code"
-python3 -I tools/recomp/recomp.py "$dol" "$work/functions.json" config/sdk_symbols.txt,config/symbols.txt \
-  config/hooks.txt "$work/gen"
+# Code modules (overlays): the first start copies them from the disc next to the DOL (files/A/T/J ...).
+files="$(dirname "$dol")/files"
+[ -d "$files" ] || files="$root/orig/files"
+if [ -d "$files" ]; then
+  python3 -I tools/recomp/recomp.py "$dol" "$work/functions.json" config/sdk_symbols.txt,config/symbols.txt \
+    config/hooks.txt "$work/gen" config/overlays.txt "$files"
+else
+  python3 -I tools/recomp/recomp.py "$dol" "$work/functions.json" config/sdk_symbols.txt,config/symbols.txt \
+    config/hooks.txt "$work/gen"
+fi
 
 # Compile in parallel (one job per CPU). Its "# Compiling N files" total and "compiled <file>" lines
 # drive the first-start progress bar.
