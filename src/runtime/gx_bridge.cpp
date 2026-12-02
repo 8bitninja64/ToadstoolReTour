@@ -677,57 +677,81 @@ void Bridge::cp(uint8_t reg, uint32_t v, const uint8_t* raw) {
 }
 
 void Bridge::draw(const uint8_t* p, uint32_t size) {
-  // A vertex whose position index is all ones (0xFF / 0xFFFF) is skipped by the hardware vertex loader:
-  // the primitive goes on with the next vertex. Mario Golf pads character strips with such vertices;
-  // drawn, they read far past the position array (a wedge from Mario across the screen in swings).
-  {
-    gxfifo::Attr attrs[gxfifo::kNumAttrs];
-    gxfifo::vertexLayout(p[0] & 7, attrs);
-    const gxfifo::Attr& pos = attrs[gxfifo::kAttrPos];
-    static const bool noSkip = getenv("MGTT_GX_NOSKIP") != nullptr;  // A/B: draw skipped vertices
-    if (pos.type >= 2 && !noSkip) {
-      uint32_t n = (uint32_t)p[1] << 8 | p[2], offset = 0, stride = 0;
-      for (int i = 0; i < gxfifo::kNumAttrs; i++) {
-        if (i < gxfifo::kAttrPos) offset += attrs[i].size;
-        stride += attrs[i].size;
-      }
-      auto skipped = [&](const uint8_t* v) {
-        return pos.type == 2 ? v[offset] == 0xFF : v[offset] == 0xFF && v[offset + 1] == 0xFF;
-      };
-      uint32_t first = 0;
-      while (first < n && !skipped(p + 3 + first * stride)) first++;
-      if (first < n && 3 + n * stride <= size) {
-        m_skipBuf.assign(p, p + 3 + first * stride);
-        uint32_t kept = first;
-        for (uint32_t k = first + 1; k < n; k++) {
-          const uint8_t* v = p + 3 + k * stride;
-          if (skipped(v)) continue;
-          m_skipBuf.insert(m_skipBuf.end(), v, v + stride);
-          kept++;
+  // Cull mode "all" (GEN_MODE bits 14-15 = 3) rasterizes nothing; WebGPU has no such mode (Aurora aborts
+  // building the pipeline). Mario Golf's gameplay module issues such draws.
+  if (field(m_genMode, 2, 14) == 3) return;
+  const uint32_t vat = p[0] & 7;
+  const gxfifo::Attr* attrs = gxfifo::vertexLayoutRef(vat);
+  uint32_t count = (uint32_t)p[1] << 8 | p[2];
+  // One pass over the vertices: indexed attributes only (offset, array, index width and count), for the
+  // highest index each array needs. A vertex whose position index is all ones (0xFF / 0xFFFF) is skipped
+  // by the hardware vertex loader: the primitive goes on with the next vertex. Mario Golf pads character
+  // strips with such vertices; drawn, they read far past the position array (a wedge from Mario across
+  // the screen in swings). They are removed from the draw and do not count for the array sizes.
+  struct Indexed {
+    uint32_t offset, arr, wide, n;
+  } indexed[12];
+  int nIndexed = 0;
+  uint32_t stride = 0, posOffset = 0;
+  for (int i = 0; i < gxfifo::kNumAttrs; i++) {
+    if (i == gxfifo::kAttrPos) posOffset = stride;
+    if (i >= gxfifo::kAttrPos && attrs[i].type >= 2)
+      indexed[nIndexed++] = {stride, (uint32_t)(i - gxfifo::kAttrPos), attrs[i].type == 3, attrs[i].indices};
+    stride += attrs[i].size;
+  }
+  static const bool noSkip = getenv("MGTT_GX_NOSKIP") != nullptr;  // A/B: draw skipped vertices
+  const uint32_t posType = attrs[gxfifo::kAttrPos].type;
+  const bool canSkip = posType >= 2 && !noSkip && 3 + count * stride <= size;
+  auto skipped = [&](const uint8_t* v) {
+    return posType == 2 ? v[posOffset] == 0xFF : v[posOffset] == 0xFF && v[posOffset + 1] == 0xFF;
+  };
+  uint32_t maxIndex[12] = {}, kept = 0;
+  bool used[12] = {};
+  for (int k = 0; k < nIndexed; k++) used[indexed[k].arr] = true;
+  if (nIndexed || canSkip) {
+    const uint8_t* v = p + 3;
+    for (uint32_t n = 0; n < count; n++, v += stride) {
+      if (canSkip && skipped(v)) continue;
+      kept++;
+      for (int k = 0; k < nIndexed; k++) {
+        const Indexed& ix = indexed[k];
+        const uint8_t* q = v + ix.offset;
+        uint32_t& mx = maxIndex[ix.arr];
+        for (uint32_t j = 0; j < ix.n; j++) {
+          uint32_t idx = ix.wide ? (uint32_t)q[2 * j] << 8 | q[2 * j + 1] : q[j];
+          if (idx > mx) mx = idx;
         }
-        m_skipBuf[1] = (uint8_t)(kept >> 8);
-        m_skipBuf[2] = (uint8_t)kept;
-        p = m_skipBuf.data();
-        size = (uint32_t)m_skipBuf.size();
       }
+    }
+    if (canSkip && kept < count) {
+      m_skipBuf.resize(3 + (size_t)kept * stride);
+      memcpy(m_skipBuf.data(), p, 3);
+      uint8_t* out = m_skipBuf.data() + 3;
+      const uint8_t* in = p + 3;
+      for (uint32_t n = 0; n < count; n++, in += stride) {
+        if (skipped(in)) continue;
+        memcpy(out, in, stride);
+        out += stride;
+      }
+      m_skipBuf[1] = (uint8_t)(kept >> 8);
+      m_skipBuf[2] = (uint8_t)kept;
+      p = m_skipBuf.data();
+      size = (uint32_t)m_skipBuf.size();
+      count = kept;
     }
   }
   // Too few vertices for the primitive draws nothing on hardware; Aurora would underflow its
   // primitive count (a 0-vertex strip allocated an 8 GB index buffer).
   {
-    uint32_t n = (uint32_t)p[1] << 8 | p[2];
     uint32_t prim = (p[0] >> 3) & 7;  // 0 quads, 1 quads2, 2 tris, 3 strip, 4 fan, 5 lines, 6 linestrip, 7 points
     static const uint8_t kMin[8] = {4, 4, 3, 3, 3, 2, 2, 1};
-    if (n < kMin[prim]) {
+    if (count < kMin[prim]) {
       static const bool dropLog = getenv("MGTT_GX_DROPLOG") != nullptr;
       static int logged = 0;
-      if (dropLog && n > 0 && logged++ < 50) LOG_INFO("GX dropped draw: prim %u with %u vertices", prim, n);
+      if (dropLog && count > 0 && logged++ < 50) LOG_INFO("GX dropped draw: prim %u with %u vertices", prim, count);
       return;
     }
   }
-  // Cull mode "all" (GEN_MODE bits 14-15 = 3) rasterizes nothing; WebGPU has no such mode (Aurora aborts
-  // building the pipeline). Mario Golf's gameplay module issues such draws.
-  if (field(m_genMode, 2, 14) == 3) return;
   // MGTT_GX_SKIPBLEND=<hex>: drop draws whose blend mode (BP 0x41 low 16 bits) matches (debugging).
   static const long skipBlend = getenv("MGTT_GX_SKIPBLEND") ? strtol(getenv("MGTT_GX_SKIPBLEND"), nullptr, 16) : -1;
   if (skipBlend >= 0 && (long)(m_bp41 & 0xFFFF) == skipBlend) return;
@@ -743,59 +767,32 @@ void Bridge::draw(const uint8_t* p, uint32_t size) {
   // MGTT_BLEND_LOG: per-frame histogram of (blend mode BP 0x41, alpha compare BP 0xF3, pixel format BP 0x43).
   static const bool blendLog = getenv("MGTT_BLEND_LOG") != nullptr;
   if (blendLog) m_blendHist[(uint64_t)(m_bp41 & 0xFFFF) << 32 | (m_bpF3 & 0xFFFFFF)]++;
-  uint32_t vat = p[0] & 7;
-  uint32_t count = (uint32_t)p[1] << 8 | p[2];
   static const bool hazard = getenv("MGTT_GX_HAZARD") != nullptr;
-  gxfifo::Attr attrs[gxfifo::kNumAttrs];
-  gxfifo::vertexLayout(vat, attrs);
-  uint32_t maxIndex[12] = {};
-  bool used[12] = {};
-  bool anyIndexed = false;
-  for (int i = gxfifo::kAttrPos; i < gxfifo::kNumAttrs; i++) anyIndexed |= attrs[i].type >= 2;
-  if (anyIndexed) {
-    const uint8_t* v = p + 3;
-    for (uint32_t n = 0; n < count; n++) {
-      for (int i = 0; i < gxfifo::kNumAttrs; i++) {
-        const gxfifo::Attr& at = attrs[i];
-        if (at.type >= 2) {
-          int arr = i - gxfifo::kAttrPos;
-          used[arr] = true;
-          for (uint32_t k = 0; k < at.indices; k++) {
-            uint32_t idx = at.type == 2 ? v[k] : (uint32_t)v[2 * k] << 8 | v[2 * k + 1];
-            if (idx > maxIndex[arr]) maxIndex[arr] = idx;
+  for (int arr = 0; arr < 12; arr++) {
+    if (!used[arr]) continue;
+    uint32_t astride = m_arrays[arr].stride;
+    uint32_t elem = astride ? astride : 4;
+    ensureArray(arr, maxIndex[arr] * astride + elem);
+    static const bool nrmStats = getenv("MGTT_GX_NRMSTATS") != nullptr;  // debugging
+    if (nrmStats && arr == 1 && astride >= 12) {
+      static int logged = 0;
+      if (logged < 40) {
+        logged++;
+        float mn = 1e9f, mx = 0;
+        for (uint32_t k = 0; k <= maxIndex[1] && k < 64; k++) {
+          const uint8_t* e = hostPhys(m_arrays[1].base + k * astride);
+          float c[3];
+          for (int j = 0; j < 3; j++) {
+            uint32_t bits = be32(e + 4 * j);
+            memcpy(&c[j], &bits, 4);
           }
+          float len = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+          mn = len < mn ? len : mn, mx = len > mx ? len : mx;
         }
-        v += at.size;
+        LOG_INFO("GX normals: draw of %u verts, array %08X stride %u, |n| %.3f..%.3f", count, m_arrays[1].base, astride, mn, mx);
       }
     }
-    for (int arr = 0; arr < 12; arr++) {
-      if (!used[arr]) continue;
-      const gxfifo::Attr& at = attrs[arr + gxfifo::kAttrPos];
-      (void)at;
-      uint32_t stride = m_arrays[arr].stride;
-      uint32_t elem = stride ? stride : 4;
-      ensureArray(arr, maxIndex[arr] * stride + elem);
-      static const bool nrmStats = getenv("MGTT_GX_NRMSTATS") != nullptr;  // debugging
-      if (nrmStats && arr == 1 && stride >= 12) {
-        static int logged = 0;
-        if (logged < 40) {
-          logged++;
-          float mn = 1e9f, mx = 0;
-          for (uint32_t k = 0; k <= maxIndex[1] && k < 64; k++) {
-            const uint8_t* e = hostPhys(m_arrays[1].base + k * stride);
-            float c[3];
-            for (int j = 0; j < 3; j++) {
-              uint32_t bits = be32(e + 4 * j);
-              memcpy(&c[j], &bits, 4);
-            }
-            float len = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
-            mn = len < mn ? len : mn, mx = len > mx ? len : mx;
-          }
-          LOG_INFO("GX normals: draw of %u verts, array %08X stride %u, |n| %.3f..%.3f", count, m_arrays[1].base, stride, mn, mx);
-        }
-      }
-      if (hazard) noteUse(arr, m_arrays[arr].base, maxIndex[arr] * stride + elem);
-    }
+    if (hazard) noteUse(arr, m_arrays[arr].base, maxIndex[arr] * astride + elem);
   }
   // MGTT_GX_POSLOG=<stages>: log indexed positions of draws with this many TEV stages (debugging).
   static const int posLogStages = getenv("MGTT_GX_POSLOG") ? atoi(getenv("MGTT_GX_POSLOG")) : 0;

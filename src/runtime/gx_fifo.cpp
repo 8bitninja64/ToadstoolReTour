@@ -489,6 +489,14 @@ void vertexLayout(uint32_t vat, Attr out[kNumAttrs]) {
   memcpy(out, cachedLayout(vat), sizeof(g_layout[vat]));
 }
 
+const Attr* vertexLayoutRef(uint32_t vat) {
+  vat &= 7;
+  if (g_layoutCache) return cachedLayout(vat);
+  static Attr scratch[kNumAttrs];
+  computeLayout(vat, scratch);
+  return scratch;
+}
+
 uint32_t vatReg(int group, uint32_t vat) { return g_vat[group][vat & 7]; }
 
 uint32_t vertexSize(uint32_t vat) {

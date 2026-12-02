@@ -34,6 +34,9 @@ struct Attr {
   uint32_t indices;  // indices per vertex (NBT normals with NORMALINDEX3: 3)
 };
 void vertexLayout(uint32_t vat, Attr out[kNumAttrs]);
+// The same layout by pointer, valid until the next CP vertex format write (the sink can use it for the
+// whole draw it is handed).
+const Attr* vertexLayoutRef(uint32_t vat);
 uint32_t vertexSize(uint32_t vat);
 uint32_t vatReg(int group, uint32_t vat);  // CP VAT A/B/C (group 0-2) of a vertex format
 
