@@ -4,13 +4,16 @@
 #      unpacks it into a fresh folder with an empty user directory (-Reuse keeps the last one, and
 #      its compiled game module).
 #   2. The first start compiles the game module from the disc (MGTT_AUTO_BUILD), then plays the soak
-#      input script (tools/verify_input.txt: menu presses until the players' match starts, then the soak script's gameplay input) for -Seconds.
+#      input script (tools/verify_input.txt: Start/A through the menus into a tournament round, then A every
+#      40 frames: swings and dialogs) for -Seconds.
 #   3. The real WSLg window (an msrdc.exe RAIL window) is screenshotted every -Every seconds into
 #      build/verify_linux/ (game content: local only, git-ignored), the audio is recorded (MGTT_WAV).
 # Checks: the module compiled and loaded; a real GPU adapter (not Aurora's Null fallback, which runs
-# the game with sound and no picture); still running at the end; no FATAL/crash; a match started;
+# the game with sound and no picture); still running at the end; no FATAL/crash; a round started (the
+# gameplay code module C/L/V loaded);
 # frames keep being presented; the audio is audible (tools/wavstat.py).
 #   powershell -ExecutionPolicy Bypass -File tools/verify_linux.ps1 [-Seconds 300] [-Every 30] [-Reuse]
+# Start it from PowerShell, not Git Bash (MSYS rewrites -BuildDir /root/... into a Windows path).
 # WSL GPU: Mesa's d3d12 driver (GALLIUM_DRIVER=d3d12, Dawn's OpenGL ES backend); on a laptop with two
 # GPUs, -Gpu picks the D3D12 adapter by name (the integrated one fails with EGL_BAD_MATCH).
 # -LinuxEnv 'K=V K2=V2' adds Linux environment, e.g. 'MGTT_BACKEND=vulkan MGTT_CPU_GPU=1' (Mesa's
@@ -63,7 +66,7 @@ $gpuEnv = if ($Image) { "export MGTT_BACKEND=vulkan MGTT_CPU_GPU=1" } else { "ex
 cd '$dir'
 export HOME='$dir/home' XDG_DATA_HOME='$dir/home/.local/share'
 $gpuEnv
-export MGTT_AUTO_BUILD=1 MGTT_WAV='$wslOut/run.wav'
+export MGTT_AUTO_BUILD=1 MGTT_WAV='$wslOut/run.wav' MGTT_SET='window_width=960;window_height=540'
 export MGTT_INPUT="`$(cat '$dir/soak_input.txt')"
 $(if ($LinuxEnv) { "export $LinuxEnv" })
 timeout $Seconds ./ToadstoolReTour/ToadstoolReTour --disc '$wslDisc' > '$wslOut/run.log' 2>&1
@@ -124,7 +127,8 @@ public static class WG { [StructLayout(LayoutKind.Sequential)] public struct REC
 "@
 [void][WG]::SetProcessDPIAware()
 
-$p = Start-Process -FilePath 'wsl.exe' -ArgumentList ($wslArgs + @('-u', 'root', '-e', 'sh', "$wslOut/run.sh")) -PassThru -WindowStyle Hidden
+# Start-Process joins the arguments with spaces and no quoting: quote the script path (it has spaces here).
+$p = Start-Process -FilePath 'wsl.exe' -ArgumentList ($wslArgs + @('-u', 'root', '-e', 'sh', "`"$wslOut/run.sh`"")) -PassThru -WindowStyle Hidden
 # The clock starts with the first window: on a fresh run the first-start build window (packaging and
 # image setup come first); the game's own timeout includes the build.
 $deadline = (Get-Date).AddSeconds(2400)   # image setup, packaging, first-start compile
@@ -154,9 +158,9 @@ if ($log -notmatch 'game module .*: \d+ functions') { $fails += "the game module
 $device = [regex]::Match($log, 'Device: (.*)').Groups[1].Value.Trim()
 if (-not $device -or $device -match 'Null') { $fails += "no GPU adapter (device: '$device'): the game ran without a picture" }
 if ($log -match ' FATAL\]|Segmentation fault|Aborted') { $fails += "fatal error / crash in the log" }
-# The attract demo is a match too: the players' match is the one the setup hook reports as such.
-$matchOn = [regex]::Match($log, "match setup: players' match[\s\S]*?match on at frame (\d+)")
-if (-not $matchOn.Success) { $fails += "no players' match started (scripted input did not reach live play)" }
+# A round: the gameplay code module (C/L/V) loaded.
+$matchOn = [regex]::Match($log, "\[\s*(\d+) info\] code module CLV at")
+if (-not $matchOn.Success) { $fails += "no round started (scripted input did not reach gameplay)" }
 $frames = [regex]::Matches($log, 'presented (\d+) frames') | ForEach-Object { [int]$_.Groups[1].Value } | Select-Object -Last 1
 if (-not $frames) { $fails += "no frames presented" }
 $wav = ""
@@ -175,7 +179,7 @@ $compiler = [regex]::Match($log, 'compiler: (.*)').Groups[1].Value.Trim()
 if ($Image -and $built -and $compiler -notmatch 'zig') { $fails += "the first-start build did not use the bundled Zig ('$compiler')" }
 if ($Image -and -not $built -and -not $Reuse) { $fails += "no first-start build in a fresh user directory" }
 "$(if ($Image) { "$Image " })device: $device; compiler: $compiler"
-"players' match: $(if ($matchOn.Success) { 'kicked off at frame ' + $matchOn.Groups[1].Value } else { 'none' }); frames presented: $frames"
+"round: $(if ($matchOn.Success) { 'gameplay module loaded at ' + $matchOn.Groups[1].Value + ' ms' } else { 'none' }); frames presented: $frames"
 "audio: $audio; $wav"
 "screenshots, log and audio: $out"
 if ($fails) { $fails | ForEach-Object { "FAIL: $_" }; exit 1 }
