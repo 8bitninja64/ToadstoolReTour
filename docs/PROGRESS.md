@@ -67,3 +67,7 @@ Open: overlays (blocker), unidentified GX library, Linux build not tried for thi
   the meter, striped greens). TMEM is modelled now (mips alternate banks).
 - Scripted input: long putts need A every <=40 frames (with 80 the meter runs out and cancels: looked like
   a freeze). Menus ignore input during their opening animation.
+- All ten 1P play modes run (Star Tournament, Character Match, Stroke Play, Doubles, Ring Attack, Club Slots,
+  Coin Attack, Speed Golf, Near-Pin, Side Games), plus Options/Records and Congo Canopy (7th course).
+  Ring Attack and Coin Attack crashed on two C/L/V functions reached only through inline descriptors:
+  the analyzer seeds those now.
