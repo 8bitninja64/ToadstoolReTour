@@ -541,6 +541,11 @@ int main(int argc, char** argv) {
 
   AuroraConfig config{};
   config.appName = "Toadstool ReTour";
+  // One user data folder for everything (memory card, caches, settings, texture packs): Aurora would
+  // otherwise ask SDL for its own (the same folder for players, but it ignores an APPDATA override).
+  const std::string auroraUserDir = boot.userDir + "/";
+  config.userPath = auroraUserDir.c_str();
+  config.cachePath = auroraUserDir.c_str();
   config.logCallback = auroraLog;
   config.logLevel = getenv("MGTT_AURORA_DEBUG") ? LOG_DEBUG : LOG_INFO;
   config.windowWidth = st.windowWidth > 0 ? (uint32_t)st.windowWidth : 1280;
