@@ -353,7 +353,7 @@ static bool buildModule(const std::string& dolPath, const std::string& outPath) 
   if (!getenv("MGTT_AUTO_BUILD") &&
       MessageBoxW(nullptr,
                   L"Toadstool ReTour needs to compile the game code from your disc. This is done once and takes "
-                  L"about a minute.\n\nRequirements: Python 3 and Visual Studio 2022 or newer (or its Build Tools) with the "
+                  L"about five to ten minutes.\n\nRequirements: Python 3 and Visual Studio 2022 or newer (or its Build Tools) with the "
                   L"C++, Clang and CMake components.\n\nCompile now?",
                   L"Toadstool ReTour - first start", MB_YESNO | MB_ICONINFORMATION) != IDYES)
     return false;

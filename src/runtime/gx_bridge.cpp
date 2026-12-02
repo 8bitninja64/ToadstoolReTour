@@ -135,6 +135,15 @@ private:
   uint32_t m_frameSerial = 0;
   Arena m_arena;
   void ensureArray(int i, uint32_t needed);
+  // Vertex array snapshots kept across frames by guest address (Aurora has read the previous frame by the
+  // time the guest builds the next one): course geometry is copied once, not every frame. A snapshot whose
+  // guest data changed is replaced; the old buffer is freed after the frame's handoff.
+  struct Snap {
+    std::unique_ptr<uint8_t[]> data;
+    uint32_t size = 0, checkedFrame = ~0u, checkedSize = 0, lastUsed = 0, sampledFrame = ~0u;
+  };
+  std::unordered_map<uint32_t, Snap> m_snaps;
+  std::vector<std::unique_ptr<uint8_t[]>> m_retired;
 
   // Texture maps.
   struct TexMap {
@@ -241,48 +250,74 @@ void Bridge::ensureArray(int i, uint32_t needed) {
   uint32_t phys = a.base & guest::kMemMask;
   uint32_t limit = phys < guest::kMem1Size ? guest::kMem1Size - phys : 0;
   if (needed > limit) needed = limit;
-  // Reuse the last snapshot while it covers the range and the game has not changed the data. The full
-  // comparison runs once per array range per frame; later draws in the frame (thousands share the course's
-  // big arrays: full compares were a third of the guest thread's time) compare the head, the tail and
-  // spread samples, which catches a buffer the game refills between draws. MGTT_GX_FULLCHECK=1: always full.
-  if (a.snapshot && a.emittedBase == a.base && needed <= a.emittedSize) {
-    static const bool fullCheck = getenv("MGTT_GX_FULLCHECK") != nullptr;
-    const uint8_t* cur = hostPhys(phys);
-    if (!fullCheck && a.checkedFrame == m_frameSerial && needed <= a.checkedSize) {
+  // A snapshot is reused while the guest data still matches it: fully compared once every 8 frames,
+  // otherwise the head, the tail and spread samples (thousands of draws share the course's big arrays;
+  // full compares were a third of the guest thread's time). A buffer the game refills (skinned characters,
+  // effects) differs in the samples at once; a change the samples miss is caught within 8 frames.
+  // MGTT_GX_FULLCHECK=1: always full (A/B).
+  static const bool fullCheck = getenv("MGTT_GX_FULLCHECK") != nullptr;
+  const uint8_t* cur = hostPhys(phys);
+  auto it = m_snaps.find(phys);
+  Snap* s = it != m_snaps.end() ? &it->second : nullptr;
+  bool reuse = false;
+  if (s && s->data && needed <= s->size) {
+    bool recent = s->checkedFrame != ~0u && m_frameSerial - s->checkedFrame < 8;
+    // Indexed XF arrays (12-15: skinning matrices) are small and rewritten per model: always compared fully.
+    if (!fullCheck && i < 12 && recent && needed <= s->checkedSize) {
       auto same = [&](uint32_t off, uint32_t len) {
         if (off >= needed) return true;
         if (off + len > needed) len = needed - off;
-        return memcmp(a.snapshot + off, cur + off, len) == 0;
+        return memcmp(s->data.get() + off, cur + off, len) == 0;
       };
-      bool equal = same(0, 256) && same(needed > 256 ? needed - 256 : 0, 256);
-      const uint32_t step = needed / 64 + 1;
-      for (uint32_t off = 0; equal && off < needed; off += step) equal = same(off, 32);
-      if (equal) return;
-    } else if (memcmp(a.snapshot, cur, needed) == 0) {
-      a.checkedFrame = m_frameSerial;
-      a.checkedSize = needed;
-      return;
+      reuse = same(0, 64) && same(needed > 64 ? needed - 64 : 0, 64);
+      // Spread samples once per frame per snapshot; later draws of the frame check the ends only.
+      if (reuse && s->sampledFrame != m_frameSerial) {
+        const uint32_t step = needed / 32 + 1;
+        for (uint32_t off = 0; reuse && off < needed; off += step) reuse = same(off, 32);
+        if (reuse) s->sampledFrame = m_frameSerial;
+      }
+    } else {
+      // Verify the whole snapshot, not just this draw's range: draws of one array need different ranges,
+      // and a full check per range would run every frame.
+      uint32_t all = s->size < limit ? s->size : limit;
+      if (memcmp(s->data.get(), cur, all) == 0) {
+        reuse = true;
+        s->checkedFrame = m_frameSerial;
+        s->checkedSize = all;
+      } else if (memcmp(s->data.get(), cur, needed) == 0) {
+        reuse = true;  // this draw's range is unchanged (the tail is not: a later draw replaces it)
+      }
     }
   }
-  if (needed > 0x01000000) LOG_ERROR("GX: vertex array %d needs %u bytes (base %08X stride %u)", i, needed, a.base, a.stride);
-  uint32_t size = (needed + 255) & ~255u;
-  if (a.emittedBase == a.base && size < a.emittedSize) size = a.emittedSize;
-  if (size > limit) size = limit;
-  m_arrayBytes += size;
-  m_arrayLoads++;
-  a.snapshot = m_arena.copy(hostPhys(phys), size);
+  if (!reuse) {
+    if (needed > 0x01000000) LOG_ERROR("GX: vertex array %d needs %u bytes (base %08X stride %u)", i, needed, a.base, a.stride);
+    uint32_t size = (needed + 255) & ~255u;
+    if (s && s->size > size) size = s->size;
+    if (size > limit) size = limit;
+    Snap& n = m_snaps[phys];
+    if (n.data) m_retired.push_back(std::move(n.data));  // earlier draws of this frame may still use it
+    n.data = std::make_unique<uint8_t[]>(size);
+    memcpy(n.data.get(), cur, size);
+    n.size = size;
+    n.checkedFrame = m_frameSerial;
+    n.checkedSize = size;
+    s = &n;
+    m_arrayBytes += size;
+    m_arrayLoads++;
+  }
+  s->lastUsed = m_frameSerial;
+  if (a.snapshot == s->data.get() && a.emittedBase == a.base && a.emittedSize >= needed) return;  // still bound
+  a.snapshot = s->data.get();
   a.emittedBase = a.base;
-  a.emittedSize = size;
-  a.checkedFrame = m_frameSerial;
-  a.checkedSize = size;
+  a.emittedSize = s->size;
   aurora(GX_AURORA_LOAD_ARRAYBASE + i);
   put64((uint64_t)(uintptr_t)a.snapshot);
-  put32(size);
+  put32(s->size);
   put8(0);  // big-endian data
   static const bool logArrays = getenv("MGTT_GX_DUMP") != nullptr;
   if (logArrays) {
     char line[80];
-    snprintf(line, sizeof(line), "%d %08X %u %016llX\n", i, a.base, size,
+    snprintf(line, sizeof(line), "%d %08X %u %016llX\n", i, a.base, s->size,
              (unsigned long long)XXH3_64bits(a.snapshot, needed));
     m_arrayLog += line;
   }
@@ -1040,6 +1075,12 @@ void Bridge::endFrame() {
   m_frameHas3d = false;
   for (TlutCopy& c : m_tlutCopies) c.data = nullptr;
   for (Array& a : m_arrays) a.snapshot = nullptr, a.emittedSize = 0;
+  // Snapshots replaced during the frame and ones unused for 10 s are freed (Aurora is done with them).
+  m_retired.clear();
+  for (auto it = m_snaps.begin(); it != m_snaps.end();) {
+    if (m_frameSerial - it->second.lastUsed > 600) it = m_snaps.erase(it);
+    else ++it;
+  }
   for (TexMap& t : m_tex) t.dirty = true;
 }
 

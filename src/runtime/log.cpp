@@ -5,6 +5,7 @@
 #include "guest_sched.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <unordered_map>
 #include <chrono>
@@ -139,6 +140,34 @@ static uint64_t sampleMainThreadIp() {
   return ip;
 }
 
+// The main guest thread's IP and its two callers (StackWalk64 on the suspended thread).
+static void sampleMainThreadChain(uint64_t out[3]) {
+  out[0] = out[1] = out[2] = 0;
+  HANDLE h = static_cast<HANDLE>(g_mainThreadHandle);
+  if (!h || SuspendThread(h) == (DWORD)-1) return;
+  CONTEXT ctx{};
+  ctx.ContextFlags = CONTEXT_FULL;
+  if (GetThreadContext(h, &ctx)) {
+    STACKFRAME64 f{};
+    f.AddrPC.Offset = ctx.Rip;
+    f.AddrPC.Mode = AddrModeFlat;
+    f.AddrStack.Offset = ctx.Rsp;
+    f.AddrStack.Mode = AddrModeFlat;
+    f.AddrFrame.Offset = ctx.Rbp;
+    f.AddrFrame.Mode = AddrModeFlat;
+    HANDLE proc = GetCurrentProcess();
+    static bool symInit = SymInitialize(proc, nullptr, TRUE);
+    (void)symInit;
+    for (int i = 0; i < 3; i++) {
+      if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, proc, h, &f, &ctx, nullptr, SymFunctionTableAccess64,
+                       SymGetModuleBase64, nullptr))
+        break;
+      out[i] = f.AddrPC.Offset;
+    }
+  }
+  ResumeThread(h);
+}
+
 static void logNativeSymbol(uint64_t ip, double pct) {
   HANDLE proc = GetCurrentProcess();
   static bool symInit = SymInitialize(proc, nullptr, TRUE);
@@ -239,13 +268,21 @@ static void startProfiler() {
     if (!main) return;
     std::unordered_map<uint32_t, uint32_t> fn, loop;
     std::unordered_map<uint64_t, uint32_t> native;
+    static const bool chains = getenv("MGTT_PROFILE_CHAIN") != nullptr;  // + callers (slower sampling)
+    std::vector<std::array<uint64_t, 3>> chainSamples;
     uint32_t samples = 0;
     auto end = std::chrono::steady_clock::now() + std::chrono::seconds(duration);
     while (std::chrono::steady_clock::now() < end) {
       uint32_t pos = main->pos;
       fn[main->addr[(pos - 1) & 63]]++;
       loop[main->loop]++;
-      if (uint64_t ip = sampleMainThreadIp()) native[ip]++;
+      if (chains) {
+        uint64_t c3[3];
+        sampleMainThreadChain(c3);
+        chainSamples.push_back({c3[0], c3[1], c3[2]});
+      } else if (uint64_t ip = sampleMainThreadIp()) {
+        native[ip]++;
+      }
       samples++;
       std::this_thread::sleep_for(std::chrono::microseconds(900));
     }
@@ -273,6 +310,18 @@ static void startProfiler() {
         DWORD64 disp = 0;
         byName[SymFromAddr(proc, ip, &disp, sym) ? std::string(sym->Name) : std::string("?")] += n;
       }
+    }
+    if (chains) {
+      HANDLE proc = GetCurrentProcess();
+      alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256];
+      auto* sym = reinterpret_cast<SYMBOL_INFO*>(buf);
+      auto name = [&](uint64_t ip) {
+        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+        sym->MaxNameLen = 255;
+        DWORD64 disp = 0;
+        return ip && SymFromAddr(proc, ip, &disp, sym) ? std::string(sym->Name) : std::string("?");
+      };
+      for (auto& c : chainSamples) byName[name(c[0]) + " <- " + name(c[1]) + " <- " + name(c[2])]++;
     }
     std::vector<std::pair<std::string, uint32_t>> nv(byName.begin(), byName.end());
     std::sort(nv.begin(), nv.end(), [](auto& a, auto& b) { return a.second > b.second; });

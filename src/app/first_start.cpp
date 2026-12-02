@@ -239,7 +239,7 @@ bool build(const std::string& script, const std::string& dolPath, const std::str
     }
     std::vector<std::string> lines = wrap(
         "Before the first game, Toadstool ReTour compiles the game code from your disc. This happens once and "
-        "takes a few minutes (on a Steam Deck about five).\n\n"
+        "takes several minutes (longer on a Steam Deck).\n\n"
         "Everything it needs comes with the game, apart from python3, which SteamOS and desktop Linux "
         "include.",
         kCols);
