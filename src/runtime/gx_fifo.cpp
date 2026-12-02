@@ -47,7 +47,33 @@ const bool g_layoutCache = [] {
 
 // Bytes not yet forming a complete command. Only guest code feeds the parser and the scheduler runs one
 // guest context at a time, so it needs no lock.
-std::vector<uint8_t> g_stream;
+// A plain byte queue: writes append 1-4 bytes at a time (no std::vector range insert), and parsed
+// commands are dropped by moving the start (compacted when the queue empties or the head is far in).
+struct ByteQueue {
+  std::vector<uint8_t> buf;
+  size_t head = 0, tail = 0;
+  void append(const uint8_t* p, uint32_t n) {
+    if (tail + n > buf.size()) {
+      if (head) {
+        memmove(buf.data(), buf.data() + head, tail - head);
+        tail -= head, head = 0;
+      }
+      if (tail + n > buf.size()) buf.resize((tail + n) * 2 > 4096 ? (tail + n) * 2 : 4096);
+    }
+    memcpy(buf.data() + tail, p, n);
+    tail += n;
+  }
+  const uint8_t* data() const { return buf.data() + head; }
+  size_t size() const { return tail - head; }
+  bool empty() const { return tail == head; }
+  void consume(size_t n) {
+    head += n;
+    if (head == tail) head = tail = 0;
+  }
+  void clear() { head = tail = 0; }
+  uint8_t operator[](size_t i) const { return buf[head + i]; }
+};
+ByteQueue g_stream;
 
 uint32_t be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 
@@ -238,11 +264,11 @@ uint32_t g_streamNeed = 0;  // g_stream holds an incomplete command needing this
 
 void gpReceive(const uint8_t* bytes, uint32_t n) {
   g_stats.bytes += n;
-  g_stream.insert(g_stream.end(), bytes, bytes + n);
+  g_stream.append(bytes, n);
   if (g_stream.size() < g_streamNeed) return;
   uint32_t used = 0;
   parseBuffer(g_stream.data(), (uint32_t)g_stream.size(), &used, 0);
-  g_stream.erase(g_stream.begin(), g_stream.begin() + used);
+  g_stream.consume(used);
   g_streamNeed = g_stream.empty() ? 0 : commandNeed(g_stream.data(), (uint32_t)g_stream.size());
   if (g_stream.size() > 0x01000000) {
     LOG_ERROR("GX: %zu bytes waiting for a complete command (opcode %02X); dropping them", g_stream.size(), g_stream[0]);
@@ -311,6 +337,8 @@ void feed(uint32_t addr, const uint8_t* p, uint32_t n) {
   if (g_cpBreakpointHit || !g_held.empty()) return hold(addr, p, n);
   if (bpEnabled()) {
     uint32_t bp = bpAddr();
+    // Writes span at most two 32-byte blocks: look byte by byte only when one of them is the breakpoint's.
+    if ((addr & 0x03FFFFE0) != bp && ((addr + n - 1) & 0x03FFFFE0) != bp) return gpReceive(p, n);
     for (uint32_t k = 0; k < n; k++) {
       if (((addr + k) & 0x03FFFFE0) == bp) {
         if (k) gpReceive(p, k);
@@ -334,10 +362,15 @@ void wgpWrite(uint32_t v, int size) {
   bool slow = bpEnabled() || g_cpBreakpointHit || !g_held.empty();
   uint32_t addr = nextFifoAddr();
   bool contiguous = true;  // a burst at the end of the ring wraps the address mid-write
-  for (int i = 0; i < size; i++) {
-    if (nextFifoAddr() != addr + i) contiguous = false;
-    g_gather[g_gatherLen++] = bytes[i];
-    if (g_gatherLen == 32) writeBurst();
+  if (g_gatherLen + size < 32) {  // no burst completes inside this write
+    memcpy(g_gather + g_gatherLen, bytes, size);
+    g_gatherLen += size;
+  } else {
+    for (int i = 0; i < size; i++) {
+      if (nextFifoAddr() != addr + i) contiguous = false;
+      g_gather[g_gatherLen++] = bytes[i];
+      if (g_gatherLen == 32) writeBurst();
+    }
   }
   if (!gpReading()) return;
   if (!slow) {
