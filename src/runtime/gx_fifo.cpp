@@ -35,9 +35,19 @@ bool gpReading() { return (g_cp[0x02 / 2] & 0x11) == 0x11; }  // GP read enable 
 // CP state needed to size draw commands (taken from the command stream).
 uint32_t g_vcdLo = 0, g_vcdHi = 0;
 uint32_t g_vat[3][8];
+// Vertex layout per VAT, rebuilt lazily after a VCD/VAT write (computed ~5x per draw before).
+// MGTT_FIFO_LAYOUT_CACHE=0 computes it on every call (A/B).
+Attr g_layout[8][kNumAttrs];
+uint32_t g_layoutSize[8];
+uint32_t g_layoutValid = 0;  // bit per VAT
+const bool g_layoutCache = [] {
+  const char* e = getenv("MGTT_FIFO_LAYOUT_CACHE");
+  return !e || *e != '0';
+}();
 
-std::vector<uint8_t> g_stream;  // bytes not yet forming a complete command
-std::mutex g_parseMutex;
+// Bytes not yet forming a complete command. Only guest code feeds the parser and the scheduler runs one
+// guest context at a time, so it needs no lock.
+std::vector<uint8_t> g_stream;
 
 uint32_t be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 
@@ -77,9 +87,16 @@ void bpWrite(uint32_t v) {
 }
 
 void cpWrite(uint8_t reg, uint32_t v) {
-  if (reg == 0x50) g_vcdLo = v;
-  else if (reg == 0x60) g_vcdHi = v;
-  else if (reg >= 0x70 && reg < 0xA0 && (reg & 0xF) < 8) g_vat[(reg >> 4) - 7][reg & 7] = v;
+  if (reg == 0x50) {
+    g_vcdLo = v;
+    g_layoutValid = 0;
+  } else if (reg == 0x60) {
+    g_vcdHi = v;
+    g_layoutValid = 0;
+  } else if (reg >= 0x70 && reg < 0xA0 && (reg & 0xF) < 8) {
+    g_vat[(reg >> 4) - 7][reg & 7] = v;
+    g_layoutValid &= ~(1u << (reg & 7));
+  }
 }
 
 void parseBuffer(const uint8_t* p, uint32_t n, uint32_t* consumed, int depth);
@@ -220,7 +237,6 @@ void parseBuffer(const uint8_t* p, uint32_t n, uint32_t* consumed, int depth) {
 uint32_t g_streamNeed = 0;  // g_stream holds an incomplete command needing this many bytes
 
 void gpReceive(const uint8_t* bytes, uint32_t n) {
-  std::lock_guard lk(g_parseMutex);
   g_stats.bytes += n;
   g_stream.insert(g_stream.end(), bytes, bytes + n);
   if (g_stream.size() < g_streamNeed) return;
@@ -426,7 +442,9 @@ const guest::MmioDevice kPi = {piRead, piWrite};
 
 }  // namespace
 
-void vertexLayout(uint32_t vat, Attr out[kNumAttrs]) {
+namespace {
+
+void computeLayout(uint32_t vat, Attr out[kNumAttrs]) {
   const uint32_t a = g_vat[0][vat], b = g_vat[1][vat], c = g_vat[2][vat];
   auto set = [&](int i, uint32_t type, uint32_t directSize, uint32_t indices) {
     out[i].type = type;
@@ -452,11 +470,35 @@ void vertexLayout(uint32_t vat, Attr out[kNumAttrs]) {
     set(kAttrTex0 + t, field(g_vcdHi, 2, 2 * t), (texCnt[t] ? 2 : 1) * compSize(texFmt[t]), 1);
 }
 
+const Attr* cachedLayout(uint32_t vat) {
+  if (!(g_layoutValid >> vat & 1)) {
+    computeLayout(vat, g_layout[vat]);
+    uint32_t size = 0;
+    for (const Attr& at : g_layout[vat]) size += at.size;
+    g_layoutSize[vat] = size;
+    g_layoutValid |= 1u << vat;
+  }
+  return g_layout[vat];
+}
+
+}  // namespace
+
+void vertexLayout(uint32_t vat, Attr out[kNumAttrs]) {
+  vat &= 7;
+  if (!g_layoutCache) return computeLayout(vat, out);
+  memcpy(out, cachedLayout(vat), sizeof(g_layout[vat]));
+}
+
 uint32_t vatReg(int group, uint32_t vat) { return g_vat[group][vat & 7]; }
 
 uint32_t vertexSize(uint32_t vat) {
+  vat &= 7;
+  if (g_layoutCache) {
+    cachedLayout(vat);
+    return g_layoutSize[vat];
+  }
   Attr attrs[kNumAttrs];
-  vertexLayout(vat, attrs);
+  computeLayout(vat, attrs);
   uint32_t size = 0;
   for (const Attr& at : attrs) size += at.size;
   return size;

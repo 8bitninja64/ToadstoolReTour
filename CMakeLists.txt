@@ -83,6 +83,11 @@ target_link_libraries(mgtt_headless PRIVATE mgtt_runtime aurora::gx aurora::vi a
 # The game: Aurora window, GX via gx_bridge.
 add_library(mgtt_gx OBJECT src/runtime/gx_bridge.cpp)
 target_link_libraries(mgtt_gx PUBLIC mgtt_runtime aurora::core aurora::gx aurora::vi aurora::pad)
+# RelWithDebInfo's /Ob1 (MSVC-style flags) only inlines functions marked inline: the runtime's small
+# helpers (field, be32, ...) on the GX FIFO path became real calls. Full inlining there.
+foreach(_t mgtt_runtime mgtt_gx)
+  target_compile_options(${_t} PRIVATE $<$<CXX_COMPILER_FRONTEND_VARIANT:MSVC>:/Ob2>)
+endforeach()
 add_executable(mgtt src/app/main_window.cpp src/app/overlay.cpp src/app/frame_shot.cpp src/app/update_check.cpp)
 # The version the updater compares with the latest GitHub release (CI passes the release tag).
 set(_mgtt_version "dev")
