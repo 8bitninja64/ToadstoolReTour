@@ -1,9 +1,9 @@
 # Next steps
 
-1. Speed: gameplay now holds the display rate (59-60 fps, pipelined handoff). Main guest thread ~59% of a
-   core on the dev laptop (i7-10750H); slower CPUs (Steam Deck) need more headroom. Remaining ideas (see the
-   2026-12-02 analysis in docs/PROGRESS.md): fused Bridge::draw pass over indexed attributes, xxHash AVX2
-   dispatch in Aurora, cheaper wgpWrite gather copies.
+1. Speed: 59-60 fps (pipelined handoff). On the dev laptop (i7-10750H) the main guest thread idles ~61% of
+   gameplay time (profile, hole 1, 2026-12-03), so roughly 2.5x headroom; Steam Deck untested. Left in the
+   profile: Bridge::draw 3.8%, wgpWrite 3.2%, MusyX salBuildCommandList 1.8% (guest), XXH3 1.6% (texture
+   versions / snapshot checks; Aurora's xxHash could use the AVX2 dispatcher).
 2. Full-play testing: all 1P modes and 7 courses reached their first holes (2026-12-02). Multiplayer runs
    (3-player Stroke Play; MGTT_INPUT "@2" for other ports). Lessons and a full 18-hole round pass. Left: unlock/save progression
    across sessions,

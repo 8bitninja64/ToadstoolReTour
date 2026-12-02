@@ -75,3 +75,5 @@ Open: overlays (blocker), unidentified GX library, Linux build not tried for thi
   and on into the next round; no crash. Lessons (module CQB) run with the tutorial overlay. 3-player Stroke Play
   runs (ports scripted with "@2").
 - Linux packaged release: tools/verify_linux.ps1 PASS under WSLg/lavapipe (first-start Zig compile 142 s).
+- Speed (2026-12-03): one-pass Bridge::draw (7.7% -> 3.4%), FIFO gather memcpy + per-block breakpoint check
+  + byte queue (wgpWrite 4.4% -> 3.2%); main thread idle 56% -> ~61% of gameplay time.
