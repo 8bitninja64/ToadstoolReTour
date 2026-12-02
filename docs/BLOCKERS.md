@@ -13,3 +13,9 @@
 ## B2 — GX library unidentified (open)
 - Only 2 of ~150 GX functions matched signatures (GCC game, GX linked from a different SDK build?).
   Not blocking yet (the FIFO-level bridge does not need GX names), but hooks such as widescreen will.
+
+## B3 — Aurora texture size warning (open, low)
+- Once per run, at the first gameplay frames: `new_static_texture_2d[GX Static Texture]: texture used 5592404
+  bytes, but given <huge, different every run> bytes` (5592404 = 1024x1024 RGBA8 with mips). The size looks
+  like a pointer, so some path passes a bad ArrayRef length; the upload itself uses the computed size.
+  Not yet traced (gx/texture.cpp line ~645 path).
