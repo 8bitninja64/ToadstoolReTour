@@ -4,8 +4,8 @@
    core on the dev laptop (i7-10750H); slower CPUs (Steam Deck) need more headroom. Remaining ideas (see the
    2026-12-02 analysis in docs/PROGRESS.md): fused Bridge::draw pass over indexed attributes, xxHash AVX2
    dispatch in Aurora, cheaper wgpWrite gather copies.
-2. Full-play testing: all 1P modes and 7 courses reached their first holes (2026-12-02). Left: multiplayer
-   (scripted input drives port 0 only), Lessons, a full 18-hole round, unlock/save progression across sessions,
+2. Full-play testing: all 1P modes and 7 courses reached their first holes (2026-12-02). Multiplayer runs
+   (3-player Stroke Play; MGTT_INPUT "@2" for other ports). Left: Lessons, a full 18-hole round, unlock/save progression across sessions,
    rumble; GBA link is not supported.
 3. Linux: package_linux.sh + first-start compile test (tools/verify_linux.ps1) with the overlay files;
    Steam Deck hardware test.
