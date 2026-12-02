@@ -133,7 +133,14 @@ private:
     uint32_t checkedFrame = ~0u, checkedSize = 0;  // fully compared against guest RAM in this frame
   } m_arrays[16];
   uint32_t m_frameSerial = 0;
-  Arena m_arena;
+  // Pipelined handoff: the guest builds frame N while Aurora still processes N-1, so everything Aurora
+  // reads by pointer must stay valid for two frames: the arena and the retired buffers are double-buffered
+  // (index m_cur = the frame being built), and textures are read from immutable per-version snapshots
+  // instead of guest RAM. MGTT_GX_LOCKSTEP=1: the old lockstep handoff (A/B).
+  Arena m_arenas[2];
+  int m_cur = 0;
+  Arena& arena() { return m_arenas[m_cur]; }
+  static inline const bool kLockstep = getenv("MGTT_GX_LOCKSTEP") != nullptr;
   void ensureArray(int i, uint32_t needed);
   // Vertex array snapshots kept across frames by guest address (Aurora has read the previous frame by the
   // time the guest builds the next one): course geometry is copied once, not every frame. A snapshot whose
@@ -143,7 +150,14 @@ private:
     uint32_t size = 0, checkedFrame = ~0u, checkedSize = 0, lastUsed = 0, sampledFrame = ~0u;
   };
   std::unordered_map<uint32_t, Snap> m_snaps;
-  std::vector<std::unique_ptr<uint8_t[]>> m_retired;
+  std::vector<std::unique_ptr<uint8_t[]>> m_retired[2];  // replaced while building frame m_cur / the other
+  // Texture data by (guest address, size): a copy per content version, pointer-stable while the version
+  // holds. Aurora reads texture bytes whenever its cache misses, possibly while the guest rewrites them.
+  struct TexSnap {
+    std::unique_ptr<uint8_t[]> data;
+    uint32_t version = 0, lastUsed = 0;
+  };
+  std::unordered_map<uint64_t, TexSnap> m_texSnaps;
 
   // Texture maps.
   struct TexMap {
@@ -296,7 +310,7 @@ void Bridge::ensureArray(int i, uint32_t needed) {
     if (s && s->size > size) size = s->size;
     if (size > limit) size = limit;
     Snap& n = m_snaps[phys];
-    if (n.data) m_retired.push_back(std::move(n.data));  // earlier draws of this frame may still use it
+    if (n.data) m_retired[m_cur].push_back(std::move(n.data));  // earlier draws / the frame in flight may use it
     n.data = std::make_unique<uint8_t[]>(size);
     memcpy(n.data.get(), cur, size);
     n.size = size;
@@ -362,7 +376,7 @@ void Bridge::flushTextures() {
         put8(slot);
         TlutCopy& copy = m_tlutCopies[slot];
         if (!copy.data || copy.tmem != tmem || copy.version != it->second.version)
-          copy = {m_arena.copy(it->second.tmem.data(), it->second.tmem.size()), tmem, it->second.version};
+          copy = {arena().copy(it->second.tmem.data(), it->second.tmem.size()), tmem, it->second.version};
         put64((uint64_t)(uintptr_t)copy.data);
         put32(tlutFmt);
         put16(it->second.entries);
@@ -388,16 +402,32 @@ void Bridge::flushTextures() {
         fclose(f);
       }
     }
+    const uint32_t version = contentVersion(phys, bytes);
+    const uint8_t* data = hostPhys(phys);
+    // EFB copy destinations stay keyed by their guest address (Aurora finds copy textures by pointer).
+    if (uint32_t p = phys & guest::kMemMask; !kLockstep && p < guest::kMem1Size && !m_copies.count(p)) {
+      TexSnap& s = m_texSnaps[(uint64_t)p << 32 | bytes];
+      if (!s.data || s.version != version) {
+        if (s.data) m_retired[m_cur].push_back(std::move(s.data));  // the frame in flight may still read it
+        uint32_t n = p + bytes > guest::kMem1Size ? guest::kMem1Size - p : bytes;
+        s.data = std::make_unique<uint8_t[]>(bytes + 32);  // Aurora reads `bytes` (same mip count)
+        memcpy(s.data.get(), data, n);
+        memset(s.data.get() + n, 0, bytes + 32 - n);
+        s.version = version;
+      }
+      s.lastUsed = m_frameSerial;
+      data = s.data.get();
+    }
     aurora(GX_AURORA_LOAD_TEXOBJ);
     put8(id);
-    put64((uint64_t)(uintptr_t)hostPhys(phys));
+    put64((uint64_t)(uintptr_t)data);
     put32(width);
     put32(height);
     put32(format);
     put32(tlut);
     put8(mips ? 1 : 0);
     put32((uint32_t)XXH3_64bits_withSeed(&phys, 4, (uint64_t)width << 32 | height << 4 | format));
-    put32(contentVersion(phys, bytes));
+    put32(version);
     if (hazard) noteUse(16, phys, bytes);
   }
 }
@@ -1073,16 +1103,18 @@ void Bridge::endFrame() {
   sumGuest += std::chrono::duration<double, std::milli>(t0 - lastEnd).count();
   m_dumpTextures = (dump && frameNo == dumpFirst) || ringTriggered;
   hw::g_handoffSince.store(std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count());
-  std::unique_lock lk(mutex);
-  // Lockstep: wait for Aurora to finish the previous frame before handing over this one.
-  cv.wait(lk, [&] { return consumed || shutdown; });
-  ready.swap(m_out);
-  m_out.clear();
-  hasReady = true;
-  consumed = false;
-  cv.notify_all();
-  // ...and until it has consumed this one: it reads guest memory while processing.
-  cv.wait(lk, [&] { return consumed || shutdown; });
+  {
+    std::unique_lock lk(mutex);
+    // Wait for Aurora to finish the previous frame before handing over this one...
+    cv.wait(lk, [&] { return consumed || shutdown; });
+    ready.swap(m_out);
+    m_out.clear();
+    hasReady = true;
+    consumed = false;
+    cv.notify_all();
+    // ...and (lockstep only) until it has consumed this one.
+    if (kLockstep) cv.wait(lk, [&] { return consumed || shutdown; });
+  }
   hw::g_handoffSince.store(0);
   lastEnd = std::chrono::steady_clock::now();
   sumWait += std::chrono::duration<double, std::milli>(lastEnd - t0).count();
@@ -1099,9 +1131,15 @@ void Bridge::endFrame() {
     aurora(GX_AURORA_SET_DRAWS_BLOCKING);
     put8(1);
   }
-  // Aurora starts each frame with fresh caches.
-  // Aurora has consumed the frame: its snapshots can be reused.
-  m_arena.reset();
+  // Aurora has consumed the previous frame (pipelined) or this one (lockstep): the buffers only those
+  // frames used can be reused.
+  m_cur ^= 1;
+  m_arenas[m_cur].reset();
+  m_retired[m_cur].clear();
+  if (kLockstep) {
+    m_arenas[m_cur ^ 1].reset();
+    m_retired[m_cur ^ 1].clear();
+  }
   m_drawInFrame = 0;
   // The quarter-break loading screen (no 3D) runs while the game still reports the match: a frame
   // without 3D there is a menu too.
@@ -1111,10 +1149,13 @@ void Bridge::endFrame() {
   m_frameHas3d = false;
   for (TlutCopy& c : m_tlutCopies) c.data = nullptr;
   for (Array& a : m_arrays) a.snapshot = nullptr, a.emittedSize = 0;
-  // Snapshots replaced during the frame and ones unused for 10 s are freed (Aurora is done with them).
-  m_retired.clear();
+  // Snapshots unused for 10 s are freed (no frame in flight can use them).
   for (auto it = m_snaps.begin(); it != m_snaps.end();) {
     if (m_frameSerial - it->second.lastUsed > 600) it = m_snaps.erase(it);
+    else ++it;
+  }
+  for (auto it = m_texSnaps.begin(); it != m_texSnaps.end();) {
+    if (m_frameSerial - it->second.lastUsed > 600) it = m_texSnaps.erase(it);
     else ++it;
   }
   for (TexMap& t : m_tex) t.dirty = true;
