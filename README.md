@@ -5,8 +5,8 @@ recompilation. You supply your own disc image; the game code is recompiled from 
 This repository contains no game code or data.
 
 **Status:** playable but not finished. The intro movies, title screen, saving, menus and rounds of golf
-run natively (Windows; Linux reaches gameplay too). Known issues: occasional graphics glitches and gameplay
-at 53-60 fps on mid-range hardware.
+run natively (Windows; Linux reaches gameplay too). Gameplay runs at full speed (60 fps) on a
+mid-range laptop; not yet tested on slower machines.
 See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md).
 
 ## Building (Windows, development)

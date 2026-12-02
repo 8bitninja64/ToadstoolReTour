@@ -1,8 +1,9 @@
 # Next steps
 
-1. Speed: gameplay 53-60 fps (guest ~15 ms + handoff ~3 ms). Game logic is per frame (8001xxx frame end),
-   so <60 fps is slow motion. Remaining costs: GX FIFO writes (lock + parse per write), Bridge::draw,
-   paired-single helpers. Ideas: buffer FIFO writes until a sync point; pipeline the renderer handoff.
+1. Speed: gameplay now holds the display rate (59-60 fps, pipelined handoff). Main guest thread ~59% of a
+   core on the dev laptop (i7-10750H); slower CPUs (Steam Deck) need more headroom. Remaining ideas (see the
+   2026-12-02 analysis in docs/PROGRESS.md): fused Bridge::draw pass over indexed attributes, xxHash AVX2
+   dispatch in Aurora, cheaper wgpWrite gather copies.
 2. Full-play testing: other courses, modes (character match, ring shot, multiplayer), save/load across
    sessions, rumble, GBA link (not supported).
 3. Linux: package_linux.sh + first-start compile test (tools/verify_linux.ps1) with the overlay files;

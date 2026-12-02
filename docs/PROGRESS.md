@@ -42,3 +42,17 @@ Open: overlays (blocker), unidentified GX library, Linux build not tried for thi
   them (MGTT_GX_NOSKIP=1 for A/B). Fix off: wedges in ~10/46 shots; fix on: none in 3 runs (138 shots).
 - Widescreen: gameplay renders Hor+ at the window aspect with the HUD 4:3 centered (window captures at
   960x540); menus keep the stretched 4:3 frame (stretch_menus).
+
+## 2026-12-02 (speed)
+- Read-only analysis workflow (4 hotspot areas, each proposal adversarially reviewed) -> implemented the
+  sound ones, each A/B'd over 3 runs on hole 1:
+  - GX FIFO: vertex layouts cached per VAT, parse mutex removed (single guest runner), /Ob2 for the runtime:
+    guest 15.2 -> 14.85 ms/frame.
+  - Pipelined frame handoff (one frame in flight; double-buffered arena/retired buffers, per-version texture
+    snapshots): handoff wait 2-4 ms -> ~0; 59.1-59.5 fps over frames 1800-6000 (lockstep 53.5-59.4).
+  - Paired singles: float GQR psq inline in generated code, quantized path in the module: main guest thread
+    64.4% -> 59.4% of a core.
+- Hole 1 completed and hole 2 played in a long scripted run (window captures). Linux (WSL lavapipe)
+  reaches gameplay with all of the above.
+- Measuring: guest ms (MGTT_PERF) includes pacing waits; compare per-thread CPU time instead once the game
+  runs at the display rate.

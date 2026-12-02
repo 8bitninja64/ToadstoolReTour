@@ -85,7 +85,10 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
 - Aurora patches 0002-0005: texcoord without texgen, bigger frame buffers, missing texcoord attribute,
   line clipping before expansion. Cull-all draws dropped in the bridge.
 - Speed: host memset/memcpy/memmove; FIFO parse waits for whole commands; vertex-array snapshots persist
-  across frames (full compare every 8 frames, samples otherwise; matrix arrays always full).
+  across frames (full compare every 8 frames, samples otherwise; matrix arrays always full); vertex layouts
+  cached per VAT (MGTT_FIFO_LAYOUT_CACHE=0); no parse mutex; pipelined handoff with one frame in flight
+  (textures from per-version snapshots; MGTT_GX_LOCKSTEP=1 = old); float psq inline (MGTT_PSQ_SLOW=1 = old).
+  Measure CPU per thread (Process.Threads TotalProcessorTime), not MGTT_PERF guest ms (includes pacing).
 - Debug: MGTT_PROFILE=<delay>,<secs> (+MGTT_PROFILE_CHAIN=1), MGTT_OVL_TRACE, MGTT_THP_LOG, MGTT_DVD_LOG,
   MGTT_SCHED_LOG=<queue>, MGTT_TRAP_DUMP, ?func = ArgLog debug pre-hook; abort/terminate print a native stack.
 - Test inputs: MGTT_INPUT="900:START,1000:START,1100:A,1180:A,..." reaches a round on hole 1 (~36 s);
@@ -93,7 +96,7 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
 
 ## Status (2026-12-02)
 Intro movies, title, save create/load, menus, tournament, gameplay on hole 1 (Windows; Linux reaches gameplay
-on lavapipe). Gameplay 53-60 fps on the dev laptop. Packaged first start compiles from the disc (~6.5 min).
+on lavapipe). Gameplay holds 59-60 fps on the dev laptop. Packaged first start compiles from the disc (~6.5 min).
 Gameplay is Hor+ widescreen (inMatch = C/L/V loaded). Skipped vertices (position index all ones) are dropped
-in Bridge::draw (was the "Mario wedge"). Open: full-play testing, speed; see docs/NEXT_STEPS.md.
+in Bridge::draw (was the "Mario wedge"). Open: full-play testing, CPU headroom for slower machines; see docs/NEXT_STEPS.md.
 Window captures (the real presented 16:9 image; MGTT_SHOT is the 640x480 EFB): MGTT_TOPMOST=1 + CopyFromScreen.

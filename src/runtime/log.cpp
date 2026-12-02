@@ -183,6 +183,7 @@ static void logNativeSymbol(uint64_t ip, double pct) {
 #else
 static void dumpNativeStack() {}
 static uint64_t sampleMainThreadIp() { return 0; }
+static void sampleMainThreadChain(uint64_t out[3]) { out[0] = out[1] = out[2] = 0; }
 static void logNativeSymbol(uint64_t, double) {}
 #endif
 
