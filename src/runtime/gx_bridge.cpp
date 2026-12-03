@@ -736,7 +736,16 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
       return;
     }
     break;
-  case 0x00: m_genMode = m_bpShadow[0x00]; break;
+  case 0x00:
+    m_genMode = m_bpShadow[0x00];
+    // MGTT_ZFREEZE=0: z freeze (bit 19) never reaches Aurora (A/B tests of patch 0010).
+    if (static const bool noZf = getenv("MGTT_ZFREEZE") && atoi(getenv("MGTT_ZFREEZE")) == 0; noZf && (v & (1u << 19))) {
+      const uint32_t nv = v & ~(1u << 19);
+      const uint8_t fixed[5] = {0x61, (uint8_t)(nv >> 24), (uint8_t)(nv >> 16), (uint8_t)(nv >> 8), (uint8_t)nv};
+      putRaw(fixed, 5);
+      return;
+    }
+    break;
   case 0x20: m_scis0 = m_bpShadow[0x20]; break;
   case 0x22: m_bp22 = m_bpShadow[0x22]; break;
   case 0x21: m_scis1 = m_bpShadow[0x21]; break;
@@ -1201,39 +1210,18 @@ bool Bridge::samplesScreenCapture() const {
 // A 2D draw over the whole 640-wide screen whose job is to cover it: a fade/flash over the 3D
 // scene, or a clear quad (depth test "always" with depth writes). Pure 2D screens stay 4:3.
 bool Bridge::isFullScreen2d(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs, uint32_t vat) {
-  const gxfifo::Attr& pos = attrs[gxfifo::kAttrPos];
-  uint32_t vatA = gxfifo::vatReg(0, vat);
-  if (pos.type != 1 || field(vatA, 3, 1) != 4 || attrs[0].type) return false;  // direct F32, one matrix
   bool clearLike = (m_bp40 & 0x1F) == 0x1F;  // enabled, ALWAYS, update
   if (!m_frameHas3d && !clearLike && !m_frameCapture) return false;
-  uint32_t offset = 0, stride = 0;
-  for (int i = 0; i < gxfifo::kNumAttrs; i++) {
-    if (i < gxfifo::kAttrPos) offset += attrs[i].size;
-    stride += attrs[i].size;
-  }
-  auto f32 = [](uint32_t bits) {
-    float f;
-    memcpy(&f, &bits, 4);
-    return f;
-  };
-  const uint32_t* m = &m_xfMtx[(m_mtxIdxA & 63) * 4];
-  float p0 = f32(m_proj[0]), p1 = f32(m_proj[1]);
-  int comps = field(vatA, 1, 0) ? 3 : 2;
-  float lo = 1e9f, hi = -1e9f;
-  const uint8_t* v = p + 3 + offset;
-  for (uint32_t n = 0; n < count; n++, v += stride) {
-    float x = f32(be32(v)), y = f32(be32(v + 4)), z = comps == 3 ? f32(be32(v + 8)) : 0.0f;
-    float ex = f32(m[0]) * x + f32(m[1]) * y + f32(m[2]) * z + f32(m[3]);
-    float cx = p0 * ex + p1;
-    lo = cx < lo ? cx : lo;
-    hi = cx > hi ? cx : hi;
-  }
+  // Any position format (the course fly-by's darkening filter is not direct F32), indexed or per-vertex
+  // matrices: ndcBox decodes them all.
+  float lo, hi, y0, y1;
+  if (!ndcBox(p, count, attrs, vat, lo, hi, y0, y1)) return false;
   static const bool dbg = getenv("MGTT_GX_FSDEBUG") != nullptr;
   if (dbg && count >= 4 && !clearLike && hi - lo > 1.5f && (m_bp41 & 0xFFFF) != 0x04BD) {
     static int logged = 0;
     if (logged++ < 300)
-      LOG_INFO("2D draw n=%u blend %04X 3d=%d clear=%d mtx %u x %.3f..%.3f p0 %f p1 %f m0 %f m3 %f", count, m_bp41 & 0xFFFF,
-               m_frameHas3d, clearLike, m_mtxIdxA & 63, lo, hi, p0, p1, f32(m[0]), f32(m[3]));
+      LOG_INFO("2D draw n=%u blend %04X 3d=%d clear=%d mtx %u x %.3f..%.3f y %.3f..%.3f", count, m_bp41 & 0xFFFF,
+               m_frameHas3d, clearLike, m_mtxIdxA & 63, lo, hi, y0, y1);
   }
   return lo <= -0.98f && hi >= 0.98f;
 }

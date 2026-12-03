@@ -1,0 +1,20 @@
+GX: point sprites the right way up.
+
+Points expand to a screen-space square and GX adds the point texture offset to t on the bottom
+corners (and to s on the right ones). Vertices 2-3 take the t offset but were placed at the top
+(NDC y points up), so every textured point drew upside down. Toadstool ReTour draws its A-button
+prompt over the power meter as a point.
+
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -1026,7 +1026,8 @@
+         "\n    let viewport_scale = ubuf.render_viewport_size / max(ubuf.logical_viewport_size, vec2f(1.0));"
+         "\n    let point_size = ubuf.line_width * min(viewport_scale.x, viewport_scale.y);"
+         "\n    let x_sign = select(-1.0, 1.0, (vidx & 1u) != 0u);"
+-        "\n    let y_sign = select(-1.0, 1.0, vidx >= 2u);"
++        // Vertices 2-3 take the t offset (below), so they are the bottom corners (NDC y points up).
++        "\n    let y_sign = select(1.0, -1.0, vidx >= 2u);"
+         "\n    let offset_px = vec2f(x_sign, y_sign) * (point_size / 2.0);"
+         "\n    let offset_ndc = (offset_px * 2.0) / ubuf.render_viewport_size;"
+         "\n    out.pos = vec4f(clip.xy + offset_ndc * clip.w, clip.zw);";
