@@ -26,6 +26,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace gxbridge {
 
@@ -119,7 +120,14 @@ private:
   // Menu art keeps out of the top/bottom ~12 lines (TV overscan); this zoom fills those bars.
   static constexpr float kMenuZoom = 1.05f;
   bool isFullScreen2d(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs, uint32_t vat);
-  void putProjX(float scale);
+  // Projection scaling: every widescreen rule lives in projScale, and putProj is the only emitter of
+  // a whole projection block (XF 0x1020-0x1026) that the bridge makes up itself.
+  uint32_t m_vp[6] = {};     // XF 0x101A-0x101F as the game wrote them (scale x/y/z, offset x/y/z)
+  bool m_offscreen = false;  // in a match with a viewport narrower than the screen (render to texture)
+  bool m_inMatch = false;    // widescreen::inMatch(), latched per frame in endFrame
+  void updateOffscreen();
+  void projScale(uint32_t type, float& kx, float& ky) const;
+  void putProj(float kx, float ky);
   void cp(uint8_t reg, uint32_t v, const uint8_t* raw);
   void draw(const uint8_t* p, uint32_t size);
   void indexedXf(const uint8_t* p);
@@ -535,6 +543,20 @@ void Bridge::flushTextures() {
 void Bridge::bp(uint32_t v, const uint8_t* raw) {
   uint32_t reg = v >> 24;
   if (reg != 0xFE) m_bpShadow[reg] = v & 0xFFFFFF;
+  // MGTT_GX_LOGBP=f6,fe,...: log writes to these BP registers (first 200; texture map registers too).
+  // MGTT_GX_LOGBP_UNIQUE=1: only the first write of each distinct value (with the frame number).
+  static const char* logBp = getenv("MGTT_GX_LOGBP");
+  if (logBp) {
+    static int logged = 0;
+    static const bool unique = getenv("MGTT_GX_LOGBP_UNIQUE") != nullptr;
+    static std::unordered_set<uint32_t> seen;
+    char key[8];
+    snprintf(key, sizeof(key), "%02x", reg);
+    if (logged < (unique ? 600 : 200) && strstr(logBp, key) && (!unique || seen.insert(v).second)) {
+      logged++;
+      LOG_INFO("GX BP %02X = %06X (frame %llu)", reg, v & 0xFFFFFF, (unsigned long long)m_frameSerial);
+    }
+  }
   // Texture map registers: 0x80-0x9B (maps 0-3) and 0xA0-0xBB (maps 4-7).
   if ((reg >= 0x80 && reg < 0x9C) || (reg >= 0xA0 && reg < 0xBC)) {
     uint32_t idx = reg - 0x80;
@@ -563,17 +585,6 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
         const uint8_t fixed[5] = {0x61, (uint8_t)(nv >> 24), (uint8_t)(nv >> 16), (uint8_t)(nv >> 8), (uint8_t)nv};
         return bp(nv, fixed);
       }
-    }
-  }
-  // MGTT_GX_LOGBP=f6,fe,...: log writes to these BP registers (first 200).
-  static const char* logBp = getenv("MGTT_GX_LOGBP");
-  if (logBp) {
-    static int logged = 0;
-    char key[8];
-    snprintf(key, sizeof(key), "%02x", reg);
-    if (logged < 200 && strstr(logBp, key)) {
-      logged++;
-      LOG_INFO("GX BP %02X = %06X", reg, v & 0xFFFFFF);
     }
   }
   switch (reg) {
@@ -608,7 +619,7 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
   case 0x50:
     // The game clears to white; with 2D screens centered in a wider frame the cleared
     // margins would show, so clear them to black instead (the alpha byte is kept).
-    if (settings::get().widescreen && settings::get().hud == settings::Hud2D::Centered) {
+    if (settings::get().widescreen && settings::get().hud != settings::Hud2D::Stretched) {
       uint32_t nv = reg == 0x4F ? (v & 0xFFFFFF00u) : (v & 0xFF000000u);
       const uint8_t fixed[5] = {0x61, (uint8_t)(nv >> 24), (uint8_t)(nv >> 16), (uint8_t)(nv >> 8), (uint8_t)nv};
       putRaw(fixed, 5);
@@ -659,7 +670,13 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
       uint32_t size = (fmt & 0x20) || fmt == 6 ? cw * ch * 4 : cw * ch * 2;  // upper bound per format
       m_copies[m_copyDest & guest::kMemMask] = {size, ramHash(m_copyDest, size)};
       static const bool copyLog = getenv("MGTT_GX_COPYLOG") != nullptr;
-      if (copyLog) LOG_INFO("GX copy -> %08X %ux%u fmt %X (%u bytes)", m_copyDest, cw, ch, fmt, size);
+      if (copyLog) {
+        float vp[6];
+        memcpy(vp, m_vp, sizeof(vp));
+        LOG_INFO("GX copy -> %08X %ux%u fmt %X (%u bytes) from %u,%u %ux%u; viewport %.0fx%.0f at %.0f,%.0f%s proj %u",
+                 m_copyDest, cw, ch, fmt, size, left, top, w, h, 2 * fabsf(vp[0]), 2 * fabsf(vp[1]),
+                 vp[3] - 342 - fabsf(vp[0]), vp[4] - 342 - fabsf(vp[1]), m_offscreen ? " (offscreen)" : "", m_projType);
+      }
     }
     break;
   }
@@ -853,7 +870,7 @@ void Bridge::draw(const uint8_t* p, uint32_t size) {
     }
   }
   const settings::Settings& st = settings::get();
-  bool stretch = st.widescreen && !m_menuMode && st.hud == settings::Hud2D::Centered && m_projType == 1 &&
+  bool stretch = st.widescreen && !m_menuMode && st.hud != settings::Hud2D::Stretched && m_projType == 1 &&
                  isFullScreen2d(p, count, attrs, vat);
   if (m_projType == 0) m_frameHas3d = true;
   static const bool forceDirty = getenv("MGTT_GX_FORCEDIRTY") != nullptr;  // experiment
@@ -931,9 +948,11 @@ void Bridge::draw(const uint8_t* p, uint32_t size) {
     putRaw(p, size);
     return;
   }
-  putProjX(1.0f);
+  float kx, ky;
+  projScale(m_projType, kx, ky);
+  putProj(1.0f, ky);
   putRaw(p, size);
-  putProjX((4.0f / 3.0f) / settings::g_displayAspect.load());
+  putProj(kx, ky);
 }
 
 // A 2D draw over the whole 640-wide screen whose job is to cover it: a fade/flash over the 3D
@@ -976,21 +995,49 @@ bool Bridge::isFullScreen2d(const uint8_t* p, uint32_t count, const gxfifo::Attr
   return lo <= -0.98f && hi >= 0.98f;
 }
 
-// Re-emits the projection with its horizontal terms scaled by `scale` (1 = the game's own).
-// Aurora only accepts the whole 7-register block.
-void Bridge::putProjX(float scale) {
+// The scale for the game's projection of this type (0 perspective, 1 orthographic). In a match
+// the game's 4:3 projections are narrowed horizontally by (4/3) / aspect: perspective (3D) sees
+// more to the sides (Hor+) and orthographic (2D) ends up centered at 4:3, or stays stretched if
+// the user prefers. In the front-end menus (stretch_menus) the whole 4:3 frame is stretched to the
+// window instead and zoomed vertically over the margins the menu art leaves for TV overscan; 2D
+// and 3D stay aligned (team select draws 3D players inside 2D frames).
+void Bridge::projScale(uint32_t type, float& kx, float& ky) const {
+  kx = ky = 1.0f;
+  const settings::Settings& st = settings::get();
+  if (!st.widescreen) return;
+  if (m_menuMode) {
+    ky = kMenuZoom;
+    return;
+  }
+  if (type == 1 && st.hud == settings::Hud2D::Stretched) return;
+  kx = (4.0f / 3.0f) / settings::g_displayAspect.load();
+}
+
+// Emits the whole projection block (Aurora only accepts all 7 registers) with the horizontal terms
+// scaled by kx and the vertical ones by ky (1 = the game's own bits).
+void Bridge::putProj(float kx, float ky) {
   put8(0x10);
   put32(0x00061020);
   for (int i = 0; i < 7; i++) {
     uint32_t bits = m_proj[i];
-    if (i < 2) {
+    float k = i < 2 ? kx : i < 4 ? ky : 1.0f;
+    if (k != 1.0f) {
       float f;
       memcpy(&f, &bits, 4);
-      f *= scale;
+      f *= k;
       memcpy(&bits, &f, 4);
     }
     put32(bits);
   }
+}
+
+// A viewport narrower than the 640-wide screen in a match is a render-to-texture pass (the shadow
+// silhouettes render into a small square, then copy it out).
+void Bridge::updateOffscreen() {
+  float sx;
+  memcpy(&sx, &m_vp[0], 4);
+  float w = 2.0f * fabsf(sx);
+  m_offscreen = m_inMatch && w > 0.0f && w < 600.0f;
 }
 
 void Bridge::indexedXf(const uint8_t* p) {
@@ -1018,12 +1065,9 @@ static bool dropped(const uint8_t* p) {
   return strstr(env, key) != nullptr;
 }
 
-// Widescreen: the content framebuffer has the window's aspect (Aurora STRETCH policy). In a match
-// the game's 4:3 projections are narrowed horizontally by (4/3) / aspect: perspective (3D) sees
-// more to the sides (Hor+) and orthographic (2D) ends up centered at 4:3, or stays stretched if
-// the user prefers. In the front-end menus (stretch_menus) the whole 4:3 frame is stretched to the
-// window instead and zoomed vertically over the margins the menu art leaves for TV overscan; 2D
-// and 3D stay aligned (team select draws 3D players inside 2D frames).
+// Widescreen: the content framebuffer has the window's aspect (Aurora STRETCH policy); the game's
+// projections are rescaled per projScale. A whole GXSetProjection block is re-emitted by putProj,
+// partial writes are patched in place.
 void Bridge::xf(const uint8_t* p, uint32_t size) {
   uint32_t header = be32(p + 1);
   uint32_t first = header & 0xFFFF, count = (header >> 16) + 1;
@@ -1041,36 +1085,42 @@ void Bridge::xf(const uint8_t* p, uint32_t size) {
     }
     p = patched.data();
   }
+  bool touchesVp = false;
   for (uint32_t k = 0; k < count && 5 + 4 * k + 4 <= size; k++) {
     uint32_t addr = first + k, val = be32(p + 5 + 4 * k);
     if (addr < 0x100) m_xfMtx[addr] = val;
     else if (addr >= 0x1020 && addr <= 0x1026) m_proj[addr - 0x1020] = val;
+    else if (addr >= 0x101A && addr <= 0x101F) m_vp[addr - 0x101A] = val, touchesVp = true;
     else if (addr == 0x1018) m_mtxIdxA = val;
   }
-  const settings::Settings& st = settings::get();
+  if (touchesVp) updateOffscreen();
   bool touchesProj = first <= 0x1026 && first + count > 0x1020;
-  if (!touchesProj || !st.widescreen) {
-    if (touchesProj && first + count > 0x1026) m_projType = be32(p + 5 + 4 * (0x1026 - first));
+  if (touchesProj && first + count > 0x1026 && 5 + 4 * (0x1026 - first) + 4 <= size)
+    m_projType = be32(p + 5 + 4 * (0x1026 - first));
+  float kx = 1.0f, ky = 1.0f;
+  if (touchesProj) projScale(m_projType, kx, ky);
+  if (kx == 1.0f && ky == 1.0f) {
     putRaw(p, size);
     return;
   }
-  if (first <= 0x1026 && first + count > 0x1026) m_projType = be32(p + 5 + 4 * (0x1026 - first));
-  float kx = (4.0f / 3.0f) / settings::g_displayAspect.load(), ky = 1.0f;
-  if (m_menuMode) kx = 1.0f, ky = kMenuZoom;
-  else if (m_projType == 1 && st.hud == settings::Hud2D::Stretched) kx = 1.0f;
+  if (first == 0x1020 && count == 7 && size == 5 + 4 * 7) {
+    putProj(kx, ky);
+    return;
+  }
   uint8_t buf[5 + 4 * 64];
-  if (size > sizeof(buf) || (kx == 1.0f && ky == 1.0f)) {
+  if (size > sizeof(buf)) {
     putRaw(p, size);
     return;
   }
   memcpy(buf, p, size);
   for (uint32_t reg : {0x1020u, 0x1021u, 0x1022u, 0x1023u}) {
-    if (reg < first || reg >= first + count) continue;
+    float k = reg < 0x1022u ? kx : ky;
+    if (reg < first || reg >= first + count || k == 1.0f) continue;
     uint8_t* w = buf + 5 + 4 * (reg - first);
     uint32_t bits = be32(w);
     float f;
     memcpy(&f, &bits, 4);
-    f *= reg < 0x1022u ? kx : ky;
+    f *= k;
     memcpy(&bits, &f, 4);
     w[0] = (uint8_t)(bits >> 24);
     w[1] = (uint8_t)(bits >> 16);
@@ -1247,8 +1297,9 @@ void Bridge::endFrame() {
   // The quarter-break loading screen (no 3D) runs while the game still reports the match: a frame
   // without 3D there is a menu too.
   const settings::Settings& st = settings::get();
-  m_menuMode = st.widescreen && st.stretchMenus &&
-               (!widescreen::inMatch() || (widescreen::inQuarterBreak() && !m_frameHas3d));
+  m_inMatch = widescreen::inMatch();
+  updateOffscreen();
+  m_menuMode = st.widescreen && st.stretchMenus && (!m_inMatch || (widescreen::inQuarterBreak() && !m_frameHas3d));
   m_frameHas3d = false;
   for (TlutCopy& c : m_tlutCopies) c.data = nullptr;
   for (Array& a : m_arrays) a.snapshot = nullptr, a.emittedSize = 0;
