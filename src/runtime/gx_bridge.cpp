@@ -207,6 +207,9 @@ private:
   static bool hudHidden() { return settings::get().hideHud; }
   bool ndcBox(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs, uint32_t vat, float& x0, float& x1,
               float& y0, float& y1) const;
+  bool zfreezePlane(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs, uint32_t vat, float out[3]) const;
+  float m_zfPlane[3] = {0.0f, 0.0f, 1.0f};  // depth plane of the last triangle drawn with z freeze off
+  float m_zfSent[3] = {0.0f, 0.0f, 1.0f};   // the plane Aurora has (its default: far)
   void commitHud();
 
   // Vertex arrays (CP array numbering: 0 POS, 1 NRM, 2-3 CLR, 4-11 TEX, 12-15 XF arrays).
@@ -308,6 +311,7 @@ private:
   uint64_t m_invalidates = 0, m_invalidatedBytes = 0;
   uint32_t m_tevC0 = 0, m_tevA0 = 0;  // BP C0/C1 (MGTT_GX_PAINT)
   uint32_t m_bpShadow[256] = {};       // last value of every BP register (debug overrides restore it)
+  uint32_t m_bpMask = 0xFFFFFF;        // BP 0xFE: bits the next BP write changes
   uint32_t m_drawInFrame = 0;
   std::vector<uint8_t> m_skipBuf;  // draw() with skipped (index 0xFFFF) vertices removed
   uint32_t m_genMode = 0, m_bp40 = 0, m_bp41 = 0, m_bpF3 = 0, m_bp42 = 0, m_bp43 = 0;
@@ -625,7 +629,14 @@ void Bridge::flushTextures() {
 
 void Bridge::bp(uint32_t v, const uint8_t* raw) {
   uint32_t reg = v >> 24;
-  if (reg != 0xFE) m_bpShadow[reg] = v & 0xFFFFFF;
+  // BP 0xFE masks the next register write (GXSetCoPlanar writes GEN_MODE bit 19 that way): the shadows keep
+  // the value the register ends up with. Aurora applies the mask itself, so the raw bytes go through.
+  if (reg == 0xFE) {
+    m_bpMask = v & 0xFFFFFF;
+  } else {
+    m_bpShadow[reg] = (m_bpShadow[reg] & ~m_bpMask) | (v & m_bpMask & 0xFFFFFF);
+    m_bpMask = 0xFFFFFF;
+  }
   // MGTT_GX_LOGBP=f6,fe,...: log writes to these BP registers (first 200; texture map registers too).
   // MGTT_GX_LOGBP_UNIQUE=1: only the first write of each distinct value (with the frame number).
   static const char* logBp = getenv("MGTT_GX_LOGBP");
@@ -717,17 +728,17 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
       return;
     }
     break;
-  case 0x00: m_genMode = v & 0xFFFFFF; break;
-  case 0x20: m_scis0 = v & 0xFFFFFF; break;
-  case 0x22: m_bp22 = v & 0xFFFFFF; break;
-  case 0x21: m_scis1 = v & 0xFFFFFF; break;
-  case 0xC0: m_tevC0 = v & 0xFFFFFF; break;
-  case 0xC1: m_tevA0 = v & 0xFFFFFF; break;
-  case 0x40: m_bp40 = v & 0xFFFFFF; break;
-  case 0x41: m_bp41 = v & 0xFFFFFF; break;
-  case 0xF3: m_bpF3 = v & 0xFFFFFF; break;
-  case 0x42: m_bp42 = v & 0xFFFFFF; break;
-  case 0x43: m_bp43 = v & 0xFFFFFF; break;
+  case 0x00: m_genMode = m_bpShadow[0x00]; break;
+  case 0x20: m_scis0 = m_bpShadow[0x20]; break;
+  case 0x22: m_bp22 = m_bpShadow[0x22]; break;
+  case 0x21: m_scis1 = m_bpShadow[0x21]; break;
+  case 0xC0: m_tevC0 = m_bpShadow[0xC0]; break;
+  case 0xC1: m_tevA0 = m_bpShadow[0xC1]; break;
+  case 0x40: m_bp40 = m_bpShadow[0x40]; break;
+  case 0x41: m_bp41 = m_bpShadow[0x41]; break;
+  case 0xF3: m_bpF3 = m_bpShadow[0xF3]; break;
+  case 0x42: m_bp42 = m_bpShadow[0x42]; break;
+  case 0x43: m_bp43 = m_bpShadow[0x43]; break;
   case 0x49: m_copySrc = v; break;
   case 0x4A: m_copySize = v; break;
   case 0x4B: m_copyDest = field(v, 24, 0) << 5; break;
@@ -886,6 +897,22 @@ void Bridge::draw(const uint8_t* p, uint32_t size) {
       static int logged = 0;
       if (dropLog && count > 0 && logged++ < 50) LOG_INFO("GX dropped draw: prim %u with %u vertices", prim, count);
       return;
+    }
+    // Z freeze (GEN_MODE bit 19): triangles drawn with it off set the plane; drawn with it on, Aurora takes
+    // their depth from that plane (zfreezePlane).
+    if (prim < 5) {
+      if (!field(m_genMode, 1, 19)) {
+        float pl[3];
+        if (zfreezePlane(p, count, attrs, vat, pl)) memcpy(m_zfPlane, pl, sizeof pl);
+      } else if (memcmp(m_zfPlane, m_zfSent, sizeof m_zfSent) != 0) {
+        memcpy(m_zfSent, m_zfPlane, sizeof m_zfSent);
+        aurora(GX_AURORA_LOAD_ZFREEZE_PLANE);
+        for (float f : m_zfSent) {
+          uint32_t bits;
+          memcpy(&bits, &f, 4);
+          put32(bits);
+        }
+      }
     }
   }
   // MGTT_GX_SKIPBLEND=<hex>: drop draws whose blend mode (BP 0x41 low 16 bits) matches (debugging).
@@ -1271,6 +1298,80 @@ bool Bridge::ndcBox(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs,
     x0 = std::min(x0, cx), x1 = std::max(x1, cx), y0 = std::min(y0, cy), y1 = std::max(y1, cy);
   }
   return std::isfinite(x0) && std::isfinite(x1) && std::isfinite(y0) && std::isfinite(y1);
+}
+
+// Z freeze (GEN_MODE bit 19, GXSetCoPlanar): on hardware a primitive drawn with it on takes its depth from the
+// plane of the last triangle drawn with it off. Mario Golf's main menu and character select draw the top band
+// of the background again at the near plane, coplanar with a far quad drawn just before it, so the band stays
+// behind the menu cards; drawn at its own depth it covered their tops. The plane of this draw's first triangle:
+// depth (viewport z / 16777215, 0 near) = a * x + b * y + c in EFB pixels of Aurora's logical viewport space
+// (left = xOrig - 340 - width / 2), with the projection scale in effect (widescreen) applied to x and y.
+bool Bridge::zfreezePlane(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs, uint32_t vat,
+                          float out[3]) const {
+  const gxfifo::Attr& pos = attrs[gxfifo::kAttrPos];
+  if (!pos.type || count < 3) return false;
+  const uint32_t vatA = gxfifo::vatReg(0, vat), fmt = field(vatA, 3, 1);
+  if (fmt > 4) return false;
+  const int comps = field(vatA, 1, 0) ? 3 : 2;
+  const float q = 1.0f / float(1u << field(vatA, 5, 4));
+  static const int csz[5] = {1, 1, 2, 2, 4};
+  uint32_t off = 0, stride = 0;
+  for (int i = 0; i < gxfifo::kNumAttrs; i++) {
+    if (i < gxfifo::kAttrPos) off += attrs[i].size;
+    stride += attrs[i].size;
+  }
+  auto f32 = [](uint32_t b) {
+    float f;
+    memcpy(&f, &b, 4);
+    return f;
+  };
+  auto comp = [&](const uint8_t* e, int c) -> float {
+    e += c * csz[fmt];
+    switch (fmt) {
+    case 0: return e[0] * q;
+    case 1: return (int8_t)e[0] * q;
+    case 2: return (uint16_t)(e[0] << 8 | e[1]) * q;
+    case 3: return (int16_t)(e[0] << 8 | e[1]) * q;
+    default: return f32(be32(e));
+    }
+  };
+  const float p0 = f32(m_proj[0]), p1 = f32(m_proj[1]), p2 = f32(m_proj[2]), p3 = f32(m_proj[3]);
+  const float p4 = f32(m_proj[4]), p5 = f32(m_proj[5]);
+  const float vsx = f32(m_vp[0]), vsy = f32(m_vp[1]), vsz = f32(m_vp[2]);
+  const float vox = f32(m_vp[3]), voy = f32(m_vp[4]), voz = f32(m_vp[5]);
+  float sx[3], sy[3], d[3];
+  const uint8_t* v = p + 3;
+  for (int n = 0; n < 3; n++, v += stride) {
+    const uint8_t* e;
+    if (pos.type == 1) e = v + off;
+    else {
+      const uint32_t idx = pos.type == 2 ? v[off] : (uint32_t)v[off] << 8 | v[off + 1];
+      e = hostPhys(m_arrays[0].base + idx * m_arrays[0].stride);
+    }
+    const float x = comp(e, 0), y = comp(e, 1), z = comps == 3 ? comp(e, 2) : 0.0f;
+    const uint32_t row = attrs[0].type ? (v[0] & 63) : (m_mtxIdxA & 63);
+    const uint32_t* m = &m_xfMtx[row * 4];
+    const float ex = f32(m[0]) * x + f32(m[1]) * y + f32(m[2]) * z + f32(m[3]);
+    const float ey = f32(m[4]) * x + f32(m[5]) * y + f32(m[6]) * z + f32(m[7]);
+    const float ez = f32(m[8]) * x + f32(m[9]) * y + f32(m[10]) * z + f32(m[11]);
+    float cx, cy, cz;
+    if (m_projType == 0) {  // perspective: w = -z
+      if (!(ez < 0.0f)) return false;
+      cx = (p0 * ex + p1 * ez) / -ez, cy = (p2 * ey + p3 * ez) / -ez, cz = (p4 * ez + p5) / -ez;
+    } else {
+      cx = p0 * ex + p1, cy = p2 * ey + p3, cz = p4 * ez + p5;
+    }
+    sx[n] = vox - 340.0f + vsx * cx * m_projKx;
+    sy[n] = voy - 340.0f + vsy * cy * m_projKy;
+    d[n] = (voz + vsz * cz) / 16777215.0f;
+  }
+  const float e1x = sx[1] - sx[0], e1y = sy[1] - sy[0], e1d = d[1] - d[0];
+  const float e2x = sx[2] - sx[0], e2y = sy[2] - sy[0], e2d = d[2] - d[0];
+  const float nz = e1x * e2y - e1y * e2x;  // twice the screen area
+  if (!(std::fabs(nz) > 1e-3f)) return false;
+  const float a = -(e1y * e2d - e1d * e2y) / nz, b = -(e1d * e2x - e1x * e2d) / nz;
+  out[0] = a, out[1] = b, out[2] = d[0] - a * sx[0] - b * sy[0];
+  return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
 }
 
 // Writes a whole projection block: words 0-1 as p*ax (+bx on the offset), 2-3 as p*ay (+by), 4-6 as the

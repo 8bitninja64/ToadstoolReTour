@@ -135,6 +135,13 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
 - Discord presence (discord_presence.cpp, opt-in, user's own client id): local IPC only. Tests: never a real
   Discord; MGTT_DISCORD_IPC=\\.\pipe\<name> + `python -I tools/dev/fake_discord_ipc.py --name <name> --log x.jsonl`.
 - Texture preloading (BP 0x60-0x63) is modelled in the bridge (TMEM copy; MGTT_GX_PRELOADLOG=1, MGTT_GX_NOPRELOAD=1).
+- BP 0xFE masks the next BP write (GXSetCoPlanar sets GEN_MODE bit 19 that way): the bridge's m_bpShadow/m_genMode
+  etc. hold the merged value. Z freeze (GEN_MODE bit 19): Bridge::zfreezePlane takes the depth plane of each
+  non-frozen triangle (logical EFB pixels, viewport z / 16777215) and sends it before frozen draws
+  (GX_AURORA_LOAD_ZFREEZE_PLANE, Aurora patch 0010; the vertex shader sets clip z from it). The main menu and
+  character select redraw the background's top band at the near plane, coplanar with a far quad: without z
+  freeze it covered the tops of the cards/portraits. Reference renders: Dolphin with a copy of
+  _Tools/dolphin_user_mgtt (keyboard Enter = Start, X = A; F9 screenshot; Shift+F1 / F1 save/load state).
 - Scripted test runs: tools/dev/scripted_run.ps1 (isolated APPDATA + working dir, side by side) and
   tools/dev/contact_sheet.py. Host features (F1 menu, Tab fast-forward) with real keys and window captures:
   tools/dev/window_keys.ps1 -Plan "secs:down|up|tap:KEY,secs:shot:name" (-Env is | separated).
