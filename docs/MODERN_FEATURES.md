@@ -22,6 +22,8 @@ Rules for every feature (from the recomp-master graphics module and the project'
 | Fast-forward: hold Tab / right stick click, 2-8x, hold or toggle, ">> 3x" indicator | hw.cpp retrace warp, main_window | 600 frames in 3.3 s at 3x |
 | Unlock all tours, modes and characters (F1 > Game) | game_options.cpp (0x8022A3CE / 0x8022A3CC) | write seen at retrace 4; same values played through all modes |
 | In-app updater (GitHub releases of 8bitninja64/ToadstoolReTour) | update_check.cpp | needs a first release |
+| Bridge projection refactor: one scale rule (projScale) and emitter (putProj), XF viewport latch with an offscreen flag | gx_bridge.cpp | in-process old-vs-new check: ~18.6M XF writes per run, 0 byte mismatches (hud centered/stretched, stretch_menus off) |
+| Shadows correct with the centered HUD: render-to-texture passes (viewport < 600 px) keep the game's projection | gx_bridge.cpp projScale (MGTT_WS_FIXES=0 = old) | window captures: club-shaft shadow continuous in 3 centered runs, as with hud=stretched and widescreen=off |
 
 ## Next (small, high value)
 

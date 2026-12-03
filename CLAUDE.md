@@ -91,6 +91,10 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   Measure CPU per thread (Process.Threads TotalProcessorTime), not MGTT_PERF guest ms (includes pacing).
 - Debug: MGTT_PROFILE=<delay>,<secs> (+MGTT_PROFILE_CHAIN=1), MGTT_OVL_TRACE, MGTT_THP_LOG, MGTT_DVD_LOG,
   MGTT_SCHED_LOG=<queue>, MGTT_TRAP_DUMP, ?func = ArgLog debug pre-hook; abort/terminate print a native stack.
+- Widescreen projection: every scale rule is in Bridge::projScale, putProj is the one emitter of whole projection
+  blocks; XF viewport latched (m_vp), m_offscreen = in match and viewport < 600 px (shadow silhouette passes
+  255x255/127x127 -> k=1; MGTT_WS_FIXES=0 = old). MGTT_GX_LOGBP also logs texture regs (+MGTT_GX_LOGBP_UNIQUE=1);
+  MGTT_GX_COPYLOG prints source rect + viewport. Discovery facts: docs/MODERN_FEATURES.md and the bridge comments.
 - Texture preloading (BP 0x60-0x63) is modelled in the bridge (TMEM copy; MGTT_GX_PRELOADLOG=1, MGTT_GX_NOPRELOAD=1).
 - Scripted test runs: tools/dev/scripted_run.ps1 (isolated APPDATA + working dir, side by side) and
   tools/dev/contact_sheet.py. Host features (F1 menu, Tab fast-forward) with real keys and window captures:
