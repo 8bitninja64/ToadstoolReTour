@@ -445,7 +445,7 @@ bool drawDisplay(settings::Settings& st) {
   ImGui::BeginDisabled(st.hud == settings::Hud2D::Stretched);
   {
     int pct = (int)st.hudScale;
-    if (ImGui::SliderInt("HUD size", &pct, 50, 100, pct == 100 ? "100% (original)" : "%d%%")) {
+    if (ImGui::SliderInt("HUD size", &pct, 50, 100, pct == 100 ? "100%% (original)" : "%d%%")) {
       st.hudScale = (uint32_t)pct;
       changed = true;
     }
@@ -462,6 +462,16 @@ bool drawDisplay(settings::Settings& st) {
     ImGui::SetTooltip("The game's own camera covers the whole wide screen, so trees and objects at the\n"
                       "sides are drawn instead of appearing late. Off = the original 4:3 culling.");
   ImGui::EndDisabled();
+  {
+    int fov = (int)st.fov;
+    if (ImGui::SliderInt("Field of view (in a match)", &fov, 80, 130, fov == 100 ? "100%% (original)" : "%d%%")) {
+      st.fov = (uint32_t)fov;
+      changed = true;
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Wider or narrower view of the course. The game's own camera changes, so nothing\n"
+                        "pops in at the edges. Menus are unaffected, and the shot itself does not change.");
+  }
 
   subHeader("Image quality");
   const uint32_t maxDim = aurora_get_max_texture_dimension();

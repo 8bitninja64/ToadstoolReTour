@@ -32,6 +32,7 @@ struct Settings {
   bool hideHud = false;         // photo mode: the in-match HUD is not drawn (F9 toggles)
   bool stretchMenus = true;     // front-end menus fill the screen (whole 4:3 frame stretched, zoomed over the margins)
   bool wideCamera = true;       // widescreen: the game's own camera is widened, so it culls against the wide view
+  uint32_t fov = 100;           // in-match field of view in percent of the game's own, 80..130 (game camera: culls too)
   bool fullscreen = false;
   bool vsync = false;
   uint32_t msaa = 4;            // 1, 2, 4, 8

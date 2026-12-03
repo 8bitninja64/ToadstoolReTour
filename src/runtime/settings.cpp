@@ -80,6 +80,7 @@ static void applySetting(const std::string& key, const std::string& v) {
   else if (key == "hide_hud") s.hideHud = parseBool(v);
   else if (key == "stretch_menus") s.stretchMenus = parseBool(v);
   else if (key == "wide_camera") s.wideCamera = parseBool(v);
+  else if (key == "fov") s.fov = (uint32_t)atoi(v.c_str());
   else if (key == "fullscreen") s.fullscreen = parseBool(v);
   else if (key == "vsync") s.vsync = parseBool(v);
   else if (key == "msaa") s.msaa = (uint32_t)atoi(v.c_str());
@@ -121,6 +122,8 @@ static void sanitize() {
   Settings& s = g_settings;
   if (s.msaa != 1 && s.msaa != 2 && s.msaa != 4 && s.msaa != 8) s.msaa = 4;
   if (s.anisotropy < 1) s.anisotropy = 1;
+  if (s.fov < 80) s.fov = 80;
+  if (s.fov > 130) s.fov = 130;
   if (s.anisotropy > 16) s.anisotropy = 16;
   if (!(s.lodBias >= -1.5f)) s.lodBias = s.lodBias < 0.0f ? -1.5f : 0.0f;  // NaN -> 0
   if (s.lodBias > 1.0f) s.lodBias = 1.0f;
@@ -202,6 +205,7 @@ void save() {
       << "hide_hud = " << (s.hideHud ? "on" : "off") << "   # photo mode: no in-match HUD (F9 toggles)\n"
       << "stretch_menus = " << (s.stretchMenus ? "on" : "off") << "   # menus fill the 16:9 screen\n"
       << "wide_camera = " << (s.wideCamera ? "on" : "off") << "   # widescreen: the game's camera sees the whole wide view (no objects popping in at the sides)\n"
+      << "fov = " << s.fov << "   # in-match field of view, 80..130 (% of the game's own; the game's camera and culling follow it)\n"
       << "fullscreen = " << (s.fullscreen ? "on" : "off") << "   # Alt+Enter / F11 toggles\n"
       << "vsync = " << (s.vsync ? "on" : "off") << "\n"
       << "msaa = " << s.msaa << "   # 1 2 4 8\n"

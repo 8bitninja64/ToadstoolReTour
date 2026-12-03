@@ -74,3 +74,5 @@ CARDSetStatusAsync
 !THPVideoDecode = ThpDecodeResult
 # Widescreen (src/runtime/hle_widescreen.cpp): world-to-screen points back in 4:3 space for the centered HUD (wide camera)
 !0x8001EBAC = WideScreenPoint
+# Field of view (src/runtime/hle_widescreen.cpp): the main camera's fovY scaled just before CameraApply builds its projection
+?0x800179F0 = CameraFov
