@@ -11,8 +11,11 @@ See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md
 
 ## Playing
 - **F1** (or Esc, Z+Start on a GameCube pad, Back/View on a PC pad): settings menu, pauses the game.
-  Display (widescreen, resolution, anti-aliasing, texture packs), Game (skip intro, fast-forward, unlock
-  everything), Audio, Controls (rebinding), Disc, Update.
+  Display (widescreen, resolution and supersampling, anti-aliasing, sharpening, colour and colour-blind
+  filters, texture packs), Game (skip intro, fast-forward, unlock everything), Audio, Controls (rebinding),
+  Disc, Update.
+- **F12**: screenshot of the game image at its rendered resolution, saved to the Screenshots folder in the
+  user data folder (next to settings.ini).
 - **Tab** (or right stick click): fast-forward while held (2-8x, or toggle; F1 > Game).
 - **Alt+Enter / F11**: fullscreen.
 - Modern features done and planned: [docs/MODERN_FEATURES.md](docs/MODERN_FEATURES.md).

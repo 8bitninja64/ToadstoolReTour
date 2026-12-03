@@ -95,6 +95,13 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   blocks; XF viewport latched (m_vp), m_offscreen = in match and viewport < 600 px (shadow silhouette passes
   255x255/127x127 -> k=1; MGTT_WS_FIXES=0 = old). MGTT_GX_LOGBP also logs texture regs (+MGTT_GX_LOGBP_UNIQUE=1);
   MGTT_GX_COPYLOG prints source rect + viewport. Discovery facts: docs/MODERN_FEATURES.md and the bridge comments.
+- Image quality / post (Aurora patches 0007 clamp, 0008 bicubic + post pass, 0009 screenshot): post settings go through
+  aurora_set_post_process (snapshot per end_frame); FXAA at render res, sharpen/colour/daltonize in the final
+  swapchain copy (ImGui is a later pass); all neutral = g_CopyPipeline. Resampler picked per frame in
+  main_window updateResampler; ssaa re-scales on window resize. F12 = screenshot (key event, not key state).
+  Test hooks: MGTT_POST_AT=<s> (neutral post + bilinear until s: A/B of one held frame under the menu),
+  MGTT_MENU_AT=<s>, MGTT_MENU_SCROLL=<0..1>, AURORA_MAX_TEXTURE_DIM=<px>. Patches touching the same file must
+  keep 3 lines of distance or build.ps1's reverse --check of the earlier one fails.
 - Texture preloading (BP 0x60-0x63) is modelled in the bridge (TMEM copy; MGTT_GX_PRELOADLOG=1, MGTT_GX_NOPRELOAD=1).
 - Scripted test runs: tools/dev/scripted_run.ps1 (isolated APPDATA + working dir, side by side) and
   tools/dev/contact_sheet.py. Host features (F1 menu, Tab fast-forward) with real keys and window captures:

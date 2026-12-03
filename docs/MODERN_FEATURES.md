@@ -14,6 +14,11 @@ Rules for every feature (from the recomp-master graphics module and the project'
 |---|---|---|
 | Hor+ widescreen at any window aspect, 4:3 or stretched HUD, menus stretched | gx_bridge / hle_widescreen | full-play runs, all courses |
 | Internal resolution up to 6x, MSAA 2-8x, anisotropic filtering 16x | Aurora config, F1 > Display | runs at 960p-2160p |
+| Supersampling Window x2/x3/x4 (follows the window), 3840p/4320p presets, render target clamped to the GPU's maxTextureDimension2D | main_window effectiveScale, Aurora patch 0007 | x2 = 1920x1080 for a 960x540 window; AURORA_MAX_TEXTURE_DIM=2048 with 9x gives 2048x1152 |
+| Scaling filter: auto (area to downscale, bicubic to upscale, plain copy at 1:1), bilinear, area, bicubic | main_window updateResampler, Aurora patch 0008 | same held frame: 6x area vs bilinear Laplacian 18.0 -> 11.4 (no aliased speckle); 360p bicubic 5.9 -> 7.7 |
+| Post-processing before ImGui: FXAA, CAS-style sharpening, brightness/contrast/gamma/saturation, colour-blind correction (protan/deutan/tritan) | Aurora patch 0008, F1 > Display > Post-processing | menu pixels identical in every A/B; CAS 14.4 -> 26.2, FXAA 15.9 -> 10.2 (msaa 1); defaults = the original copy pipeline; 60 fps with all on + x2; WGSL also runs on Dawn's Vulkan backend |
+| F12 screenshot (render resolution, post applied, no menu) to <user data>/Screenshots | Aurora patch 0009, screenshot.cpp | held frame: identical to the presented image outside the menu; 960x540 .. 5120x2880 saved |
+| F1 > Display sub-headers (Widescreen / Image quality / Post-processing / Frame rate / Screenshots), restart-only items marked "(next start)" | overlay.cpp | window captures with MGTT_MENU_SCROLL |
 | Dolphin-format texture packs, texture dumping | Aurora, F1 > Display | loader on by default |
 | F1 settings menu (also Esc, Z+Start, gamepad Back), pauses the game, gamepad-driven | overlay.cpp | window_keys run `keys2` |
 | Keyboard rebinding, any SDL gamepad, GameCube adapters | Aurora PAD, F1 > Controls | |
