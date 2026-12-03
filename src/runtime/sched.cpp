@@ -409,6 +409,23 @@ void dumpGuestStacks() {
   }
 }
 
+// The current guest thread's return addresses, innermost first: lr, then the saved LR of each frame on the
+// back chain (up to n). Cheap: a few guest reads.
+int currentCallers(uint32_t* out, int n) {
+  Thread* t = t_self;
+  if (!t || !t->ctx || n <= 0) return 0;
+  int k = 0;
+  out[k++] = t->ctx->lr;
+  uint32_t sp = t->ctx->r[1];
+  while (k < n && sp >= 0x80000000u && sp < 0x81800000u) {
+    const uint32_t back = guest::rd32(sp);
+    if (back < 0x80000000u || back >= 0x81800000u || back <= sp) break;
+    out[k++] = guest::rd32(back + 4);
+    sp = back;
+  }
+  return k;
+}
+
 std::string currentBacktrace() {
   Thread* t = t_self;
   if (!t || !t->ctx) return "?";

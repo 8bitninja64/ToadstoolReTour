@@ -27,7 +27,7 @@ struct Settings {
   bool updateCheck = false;  // look for a newer release on GitHub at startup (off: no releases yet)
   // Display
   bool widescreen = true;      // Hor+ 3D at the window's aspect ratio
-  Hud2D hud = Hud2D::Centered;  // in-match 2D (HUD, play select): 4:3 centered, stretched, or at the screen edges
+  Hud2D hud = Hud2D::Edges;     // in-match 2D (HUD, play select): 4:3 centered, stretched, or at the screen edges
   uint32_t hudScale = 100;      // in-match HUD size in percent, 50..100 (centered and edge HUDs)
   bool hideHud = false;         // photo mode: the in-match HUD is not drawn (F9 toggles)
   bool stretchMenus = true;     // front-end menus fill the screen (whole 4:3 frame stretched, zoomed over the margins)

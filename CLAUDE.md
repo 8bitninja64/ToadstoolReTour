@@ -116,12 +116,14 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   force_anisotropy -> GX_ANISO_4 (Aurora maps it to the anisotropy level), lod_bias added to the s2.5 field (live).
   t.mode0/m_bpShadow keep the game's value. MGTT_TEXF_AB=<n>: rewrite on/off every n bridge frames (in-process A/B).
   scripted_run.ps1 -Set "k=v,k=v" appends settings to MGTT_SET.
-- HUD placement (hud = edges, hud_scale, hide_hud/F9): Bridge::draw records in-match 2D draws (not offscreen, not
-  menus; only when a setting moves something) with byte range + NDC box (ndcBox); commitHud (first thing in endFrame)
-  groups them and inserts 33-byte projection blocks into m_out (offsets after the first insert shift: frame
-  interpolation must record offsets after commitHud). Kept: full-screen, world-anchored (points from the 8001EBAC
-  hook, widescreen::notePoint), small-copy, scissored, no-3D, no-world-point and tall-menu frames. MGTT_HUD_LOG=<n>[,<from>],
-  MGTT_HUD_GAP/DEAD/RAMP/WIDE/TALL. The power-meter golfer icon overlaps the club panel: see the bar/moving rules.
+- HUD placement (hud = edges, the default; hud_scale; hide_hud/F9): Bridge::placeHud, by widget, not by geometry.
+  Every match HUD widget is drawn through 0x804315F8 (C/L/V); the return address just inside it (from
+  sched::currentCallers, the guest back chain) names the widget; kHudWidgets maps it to a side and a scale corner,
+  kHudMasters covers routines that are one widget (power meter 0x8046BAE4, course emblem 0x804B4124). The offset
+  and scale go into a projection block before the draw (m_hudState; restored for the next non-HUD 2D draw).
+  Unlisted sites keep the game's (centered) placement; world markers (0x80430720/0x80430920) never move. New
+  widgets (other modes): log call chains + boxes of in-match 2D draws and add the site. MGTT_HUD_LEGACY=1 = the
+  old per-frame grouping (commitHud), kept for A/B.
 - Frame interpolation (frame_interpolation, experimental, default off): with K > 1 the bridge records direct
   position-matrix loads + projection blocks with m_out offsets (finishInterp shifts them past commitHud inserts);
   gx_interp::prepare pairs them with frame N-1 (camera consensus, cut tests, object pairing), main_window presents

@@ -176,6 +176,12 @@ private:
   void projScale(uint32_t type, float& kx, float& ky) const;
   bool isWideCamera() const;
   void putProj(float kx, float ky);
+  // In-match HUD placement by widget (hud = edges, hud_scale, hidden HUD): see hudWidget / placeHud.
+  struct HudState {
+    bool on = false;  // a HUD projection (not the game's own) is in effect
+    float ax = 1, bx = 0, ay = 1, by = 0;
+  } m_hudState;
+  void placeHud(const uint8_t* p);
   static float menuKx();  // menu pillarbox on ultrawide screens (menu_max_aspect)
   void cp(uint8_t reg, uint32_t v, const uint8_t* raw);
   void draw(const uint8_t* p, uint32_t size);
@@ -1147,6 +1153,7 @@ void Bridge::draw(const uint8_t* p, uint32_t size) {
     return;
   }
   if (m_interpOn) noteDraw(p, count, attrs, stride);
+  if (!stretch && m_projType == 1) placeHud(p);
   if (!stretch) {
     const bool rec = m_projType == 1 && hudRecording();
     putRaw(p, size);
@@ -1271,6 +1278,7 @@ float Bridge::menuKx() {
 // scaled by kx and the vertical ones by ky (1 = the game's own bits).
 void Bridge::putProj(float kx, float ky) {
   m_projKx = kx, m_projKy = ky;
+  m_hudState.on = false;
   m_hudSeq++;  // a HUD run must not span a projection the bridge emitted itself
   if (m_interpOn) recordProj(m_out.size());
   put8(0x10);
@@ -1291,6 +1299,8 @@ void Bridge::putProj(float kx, float ky) {
 // HUD placement (see HudRec). Records are taken for in-match 2D outside render-to-texture passes, and
 // only when a setting moves something (or MGTT_HUD_LOG asks): hud = centered at 100% records nothing.
 bool Bridge::hudRecording() const {
+  static const bool legacy = getenv("MGTT_HUD_LEGACY") != nullptr;  // the old per-frame grouping (A/B tests)
+  if (!legacy) return false;
   if (!m_inMatch || m_menuMode || m_offscreen) return false;
   static const bool log = getenv("MGTT_HUD_LOG") != nullptr;
   if (log || hudHidden()) return true;
@@ -1428,6 +1438,97 @@ bool Bridge::zfreezePlane(const uint8_t* p, uint32_t count, const gxfifo::Attr* 
   const float a = -(e1y * e2d - e1d * e2y) / nz, b = -(e1d * e2x - e1x * e2d) / nz;
   out[0] = a, out[1] = b, out[2] = d[0] - a * sx[0] - b * sy[0];
   return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+}
+
+// In-match HUD placement by widget. Every HUD element of a match is drawn through one master routine in the
+// gameplay module (C/L/V, linked at 0x80400000): 0x804315F8 calls a routine per widget, and the return address
+// in that call (the frame just inside 0x804315F8) names the widget whatever it is doing on screen (sliding in,
+// pulsing, being rebuilt). The power meter has its own master (0x8046BAE4). Mapped from MGTT_HUD_SITES-style
+// logs of call chains and screen boxes over two holes (stroke play): which side of the 4:3 frame each widget
+// lives on, and the corner its size scales around. Anything not listed keeps the game's placement (centered).
+namespace {
+enum class HudSide : int8_t { Left = -1, None = 0, Right = 1 };
+struct HudWidget {
+  uint32_t site;      // return address inside 0x804315F8 (or 0x8046BAE4 for the meter)
+  HudSide side;       // edge it moves to (hud = edges)
+  float pivotY;       // y it scales around (hud_scale): +1 top, -1 bottom
+  bool fixed;         // world-anchored or full-screen: never moved or scaled (still hidden by F9)
+};
+constexpr HudWidget kHudWidgets[] = {
+    {0x80430AC0, HudSide::Left, 1, false},   // hole number / par (top left)
+    {0x80430B64, HudSide::Left, 1, false},   //   par line
+    {0x80430928, HudSide::Left, 1, false},   //   its banner
+    {0x80430738, HudSide::Left, -1, false},  // club and shot panel (left)
+    {0x80430730, HudSide::Left, -1, false},  // shot type (bottom left)
+    {0x80430918, HudSide::Right, 1, false},  // wind and score (top right)
+    {0x8043075C, HudSide::Right, 1, false},  // PIN distance (top right)
+    {0x80430728, HudSide::Right, -1, false}, // ball lie / Toad (right)
+    {0x80431188, HudSide::Right, -1, false}, // ball (bottom right)
+    {0x80431208, HudSide::Right, -1, false}, //   its marks
+    {0x80431264, HudSide::Right, -1, false}, //   its marks
+    {0x8043126C, HudSide::None, -1, false},  // centre messages
+    {0x80430720, HudSide::None, 0, true},    // world markers (pin, landing point, distances)
+    {0x80430920, HudSide::None, 0, true},    // shot path markers (world)
+    {0x80430718, HudSide::None, 0, true},    // full-screen layer
+};
+constexpr uint32_t kHudMaster = 0x804315F8;
+// Routines that draw one widget on their own (any call inside them is that widget).
+constexpr HudWidget kHudMasters[] = {
+    {0x8046BAE4, HudSide::None, -1, false},  // power meter (bottom centre)
+    {0x804B4124, HudSide::Left, 1, false},   // course emblem (top left, next to the hole number)
+};
+}  // namespace
+static void encodeProj(uint8_t* out, const uint32_t proj[7], float ax, float bx, float ay, float by);
+
+void Bridge::placeHud(const uint8_t* p) {
+  (void)p;
+  const settings::Settings& st = settings::get();
+  const bool hidden = hudHidden(), edges = st.widescreen && st.hud == settings::Hud2D::Edges,
+             scaled = st.hudScale != 100 && st.hud != settings::Hud2D::Stretched;
+  bool want = false;
+  float ax = 1, bx = 0, ay = 1, by = 0;
+  if (m_inMatch && !m_menuMode && !m_offscreen && (hidden || edges || scaled)) {
+    uint32_t ra[10];
+    const int n = sched::currentCallers(ra, 10);
+    const HudWidget* w = nullptr;
+    bool hud = false;
+    for (int i = 1; i < n && !hud; i++) {
+      for (const HudWidget& m : kHudMasters)
+        if (ra[i] == m.site) w = &m, hud = true;
+      if (hud || ra[i] != kHudMaster) continue;
+      hud = true;
+      for (const HudWidget& h : kHudWidgets)
+        if (h.site == ra[i - 1]) w = &h;
+    }
+    if (hud && hidden) {
+      want = true, bx = 10.0f;  // far off the right side: clipped
+    } else if (w && !w->fixed) {
+      float kx, ky;
+      projScale(1, kx, ky);  // the narrowing in effect for 2D (centered HUD)
+      const float s = scaled ? st.hudScale / 100.0f : 1.0f;
+      const float side = (float)w->side, pivotX = side;
+      ax = kx * s;
+      bx = kx * pivotX * (1 - s) + (edges ? side * (1 - kx) : 0.0f);
+      ay = s;
+      by = w->pivotY * (1 - s);
+      want = ax != kx || bx != 0 || ay != 1 || by != 0;
+    }
+  }
+  if (want) {
+    if (m_hudState.on && m_hudState.ax == ax && m_hudState.bx == bx && m_hudState.ay == ay && m_hudState.by == by)
+      return;
+    m_hudSeq++;
+    if (m_interpOn) recordProj(m_out.size());
+    uint8_t block[5 + 4 * 7];
+    encodeProj(block, m_proj, ax, bx, ay, by);
+    putRaw(block, sizeof block);
+    m_hudState = {true, ax, bx, ay, by};
+    m_projKx = ax, m_projKy = ay;
+  } else if (m_hudState.on) {
+    float kx, ky;
+    projScale(m_projType, kx, ky);
+    putProj(kx, ky);  // back to the game's projection (narrowed as usual)
+  }
 }
 
 // Writes a whole projection block: words 0-1 as p*ax (+bx on the offset), 2-3 as p*ay (+by), 4-6 as the
@@ -1853,7 +1954,7 @@ void Bridge::xf(const uint8_t* p, uint32_t size) {
     }
   }
   bool touchesProj = first <= 0x1026 && first + count > 0x1020;
-  if (touchesProj) m_hudSeq++;
+  if (touchesProj) m_hudSeq++, m_hudState.on = false;
   if (touchesProj && first + count > 0x1026 && 5 + 4 * (0x1026 - first) + 4 <= size)
     m_projType = be32(p + 5 + 4 * (0x1026 - first));
   float kx = 1.0f, ky = 1.0f;
