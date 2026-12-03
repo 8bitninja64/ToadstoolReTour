@@ -10,6 +10,7 @@
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_scancode.h>
+#include <SDL3/SDL_video.h>
 #include <dolphin/pad.h>
 #include <imgui.h>
 #include <aurora/aurora.h>
@@ -605,6 +606,37 @@ bool drawDisplay(settings::Settings& st) {
   subHeader("Frame rate");
   changed |= ImGui::Checkbox("VSync", &st.vsync);
   nextStartNote();
+  {
+    // Experimental frame interpolation (gx_interp.h): applies at once; the game itself stays at 60.
+    int fi = (int)st.frameInterp;  // 0 off, 1 auto, 2..4 = the combo entries
+    if (ImGui::Combo("Frame interpolation (experimental)", &fi,
+                     "Off\0Auto (match the display)\0" "2x (120 fps)\0" "3x (180 fps)\0" "4x (240 fps)\0")) {
+      st.frameInterp = (uint32_t)fi;
+      changed = true;
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("In a round, each game frame is shown 2-4 times, with the camera (and moving objects)\n"
+                        "placed between the previous frame and this one: smoother on a 120/180/240 Hz or VRR\n"
+                        "display. The game still runs at 60. The 3D is shown up to one frame later; the HUD is not.\n"
+                        "Known limits: course labels, the ball trail and swaying leaves move at 60.");
+    ImGui::BeginDisabled(st.frameInterp == 0);
+    if (ImGui::Checkbox("Interpolate moving objects", &st.interpObjects)) changed = true;
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("Off: only the camera is interpolated (moving objects such as the ball then step at 60).");
+    if (st.frameInterp != 0) {
+      int hz = 0;
+      if (SDL_Window* win = aurora_get_window())
+        if (const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win))) hz = (int)lroundf(mode->refresh_rate);
+      int k = st.frameInterp == 1 ? (int)std::floor(hz / 59.94f + 0.05f) : (int)st.frameInterp;
+      k = k < 1 ? 1 : k > 4 ? 4 : k;
+      if (k > 1)
+        ImGui::TextDisabled("Display %d Hz: %d pictures per game frame, 3D +%.1f ms.%s", hz, k, (k - 1) * 16.683f / k,
+                            st.vsync ? " Best with VSync off on a VRR display." : "");
+      else
+        ImGui::TextDisabled("Display %d Hz: Auto stays off below 120 Hz.", hz);
+    }
+    ImGui::EndDisabled();
+  }
   changed |= ImGui::Checkbox("Show FPS counter", &st.showFps);
   subHeader("Screenshots");
   ImGui::TextDisabled("F12 saves the game image at its rendered resolution (without this menu) to:");

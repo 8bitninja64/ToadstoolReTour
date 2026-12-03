@@ -12,6 +12,10 @@
 #include <cstdint>
 #include <vector>
 
+namespace gxinterp {
+struct FrameMeta;
+}
+
 namespace gxbridge {
 
 void init();  // installs the gx_fifo sink
@@ -19,6 +23,10 @@ void init();  // installs the gx_fifo sink
 // Aurora thread: wait up to timeoutMs for a finished guest frame, then replay it and
 // call frameConsumed() so the guest continues.
 bool takeFrame(std::vector<uint8_t>& out, int timeoutMs);
+// The same, also handing over the frame's interpolation records (gx_interp.h).
+bool takeFrame(std::vector<uint8_t>& out, gxinterp::FrameMeta* meta, int timeoutMs);
+// Frame interpolation is active: the bridge records matrix loads from the next frame on.
+void setInterpolation(bool on);
 void frameConsumed();
 void shutdown();  // releases a guest waiting on a frame handoff
 

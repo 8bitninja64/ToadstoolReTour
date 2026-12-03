@@ -37,6 +37,8 @@ struct Settings {
   bool hqEffects = false;       // the game's per-frame screen capture at full instead of half resolution
   bool fullscreen = false;
   bool vsync = false;
+  uint32_t frameInterp = 0;     // experimental: 0 off, 1 auto (display refresh), 2..4 presents per game frame
+  bool interpObjects = true;    // frame interpolation also moves objects along their own path (off: camera only)
   uint32_t msaa = 4;            // 1, 2, 4, 8
   uint32_t anisotropy = 16;     // 1..16 (Aurora's level for textures that ask for anisotropic filtering)
   bool forceAnisotropy = true;  // apply it to every mipmapped texture, not only those the game marks (live)

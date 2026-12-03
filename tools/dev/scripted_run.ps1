@@ -36,4 +36,4 @@ $log = $e.Result + $o.Result
 $exited = if ($p.HasExited -and $p.ExitCode -ne -1) { "exit code $($p.ExitCode)" } else { "killed after $Wait s" }
 "[$Name] $exited"
 $log -split "`n" | Select-String -Pattern "code module|FATAL|panic|error\]|Error|presented" | ForEach-Object { "[$Name] " + $_.Line.Trim() } | Select-Object -Last 25
-"[$Name] shots: " + ((Get-ChildItem "$root\build\shots\frame_*.png" | Where-Object { $_.Name -notlike "*alpha*" } | ForEach-Object { $_.BaseName -replace 'frame_','' } | Sort-Object { [int]$_ }) -join ",")
+"[$Name] shots: " + ((Get-ChildItem "$root\build\shots\frame_*.png" | Where-Object { $_.Name -notlike "*alpha*" } | ForEach-Object { $_.BaseName -replace 'frame_','' } | Sort-Object { [int]($_ -replace '_.*','') }, { $_ }) -join ",")

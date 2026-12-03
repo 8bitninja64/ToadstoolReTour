@@ -81,7 +81,7 @@ endif()
 target_link_libraries(mgtt_headless PRIVATE mgtt_runtime aurora::gx aurora::vi aurora::core)
 
 # The game: Aurora window, GX via gx_bridge.
-add_library(mgtt_gx OBJECT src/runtime/gx_bridge.cpp)
+add_library(mgtt_gx OBJECT src/runtime/gx_bridge.cpp src/runtime/gx_interp.cpp)
 target_link_libraries(mgtt_gx PUBLIC mgtt_runtime aurora::core aurora::gx aurora::vi aurora::pad)
 # RelWithDebInfo's /Ob1 (MSVC-style flags) only inlines functions marked inline: the runtime's small
 # helpers (field, be32, ...) on the GX FIFO path became real calls. Full inlining there.

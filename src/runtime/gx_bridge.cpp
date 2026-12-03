@@ -1,6 +1,7 @@
 #include "gx_bridge.h"
 
 #include "gx_fifo.h"
+#include "gx_interp.h"
 #include "hw.h"
 #include "log.h"
 #include "memory.h"
@@ -14,6 +15,7 @@
 #define XXH_STATIC_LINKING_ONLY
 #include <xxhash.h>
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -107,6 +109,9 @@ public:
   bool hasReady = false;
   bool consumed = true;
   bool shutdown = false;
+  // Frame interpolation (gx_interp.h): the matrix/projection records of the frame in `ready`.
+  gxinterp::FrameMeta readyMeta;
+  std::atomic<bool> interpWanted{false};  // set by the app (interpolation active); latched per frame
 
 private:
   std::vector<uint8_t> m_out;
@@ -134,6 +139,17 @@ private:
   void bp(uint32_t v, const uint8_t* raw);
   void xf(const uint8_t* p, uint32_t size);
   uint32_t m_projType = 0;  // last XF 0x1026 (0 perspective, 1 orthographic)
+  // Frame interpolation records (only while m_interpOn): matrix loads / projection blocks with their
+  // offsets in m_out, the record live in each matrix row, and the commitHud insertion points.
+  gxinterp::FrameMeta m_meta;
+  int16_t m_liveRec[64] = {};  // -1 filled at every frame end (only read while m_interpOn)
+  bool m_interpOn = false, m_interpBad = false;
+  std::vector<size_t> m_hudIns;
+  static inline const bool kInterpVerify = getenv("MGTT_INTERP_VERIFY") != nullptr;
+  void recordMtx(const uint8_t* p, uint32_t first, uint32_t count);
+  void recordProj(size_t start);
+  void noteDraw(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs, uint32_t stride);
+  void finishInterp();
   // Widescreen with centered 2D: full-screen 2D draws (fades, flashes, clears) still cover the
   // whole screen. Needs the guest's position matrices and unpatched projection.
   uint32_t m_xfMtx[0x100] = {};  // XF matrix memory 0x000-0x0FF (position/texture matrices)
@@ -205,7 +221,11 @@ private:
   // reads by pointer must stay valid for two frames: the arena and the retired buffers are double-buffered
   // (index m_cur = the frame being built), and textures are read from immutable per-version snapshots
   // instead of guest RAM. MGTT_GX_LOCKSTEP=1: the old lockstep handoff (A/B).
-  Arena m_arenas[2];
+  // Three slots, not two: with frame interpolation the app presents frame N again after it has released
+  // the guest (frameConsumed after N's first sub-frame), so N's buffers must outlive the N+1 handoff.
+  // They are reused at the N+2 handoff, which needs consumed(N+1), signalled only after N's last sub-frame.
+  static constexpr int kSlots = 3;
+  Arena m_arenas[kSlots];
   int m_cur = 0;
   Arena& arena() { return m_arenas[m_cur]; }
   static inline const bool kLockstep = getenv("MGTT_GX_LOCKSTEP") != nullptr;
@@ -218,7 +238,7 @@ private:
     uint32_t size = 0, checkedFrame = ~0u, checkedSize = 0, lastUsed = 0, sampledFrame = ~0u;
   };
   std::unordered_map<uint32_t, Snap> m_snaps;
-  std::vector<std::unique_ptr<uint8_t[]>> m_retired[2];  // replaced while building frame m_cur / the other
+  std::vector<std::unique_ptr<uint8_t[]>> m_retired[kSlots];  // replaced while building frame m_cur / the others
   // Texture data by (guest address, size): a copy per content version, pointer-stable while the version
   // holds. Aurora reads texture bytes whenever its cache misses, possibly while the guest rewrites them.
   struct TexSnap {
@@ -488,6 +508,7 @@ void Bridge::ensureArray(int i, uint32_t needed) {
   a.emittedBase = a.base;
   a.emittedSize = s->size;
   aurora(GX_AURORA_LOAD_ARRAYBASE + i);
+  if (kInterpVerify && m_interpOn) m_meta.buffers.push_back({a.snapshot, s->size});
   put64((uint64_t)(uintptr_t)a.snapshot);
   put32(s->size);
   put8(0);  // big-endian data
@@ -542,6 +563,7 @@ void Bridge::flushTextures() {
         TlutCopy& copy = m_tlutCopies[slot];
         if (!copy.data || copy.tmem != tmem || copy.version != it->second.version)
           copy = {arena().copy(it->second.tmem.data(), it->second.tmem.size()), tmem, it->second.version};
+        if (kInterpVerify && m_interpOn) m_meta.buffers.push_back({copy.data, (uint32_t)it->second.tmem.size()});
         put64((uint64_t)(uintptr_t)copy.data);
         put32(tlutFmt);
         put16(it->second.entries);
@@ -585,6 +607,7 @@ void Bridge::flushTextures() {
       }
       s.lastUsed = m_frameSerial;
       data = s.data.get();
+      if (kInterpVerify && m_interpOn) m_meta.buffers.push_back({data, bytes});
     }
     aurora(GX_AURORA_LOAD_TEXOBJ);
     put8(id);
@@ -1042,6 +1065,7 @@ void Bridge::draw(const uint8_t* p, uint32_t size) {
     }
     return;
   }
+  if (m_interpOn) noteDraw(p, count, attrs, stride);
   if (!stretch) {
     const bool rec = m_projType == 1 && hudRecording();
     putRaw(p, size);
@@ -1165,6 +1189,7 @@ float Bridge::menuKx() {
 void Bridge::putProj(float kx, float ky) {
   m_projKx = kx, m_projKy = ky;
   m_hudSeq++;  // a HUD run must not span a projection the bridge emitted itself
+  if (m_interpOn) recordProj(m_out.size());
   put8(0x10);
   put32(0x00061020);
   for (int i = 0; i < 7; i++) {
@@ -1271,6 +1296,7 @@ static void encodeProj(uint8_t* out, const uint32_t proj[7], float ax, float bx,
 }
 
 void Bridge::commitHud() {
+  m_hudIns.clear();
   m_pointsPrev.swap(m_points);
   widescreen::takePoints(m_points);
   if (m_hud.empty()) return;
@@ -1488,6 +1514,7 @@ void Bridge::commitHud() {
     ins.push_back({q.end, {}});
     encodeProj(ins.back().bytes, q.proj, q.kx, 0, q.ky, 0);
   }
+  for (const Ins& in : ins) m_hudIns.push_back(in.at);  // frame interpolation shifts its offsets
   // In place, back to front: only the bytes after the first insertion point move.
   if (!ins.empty()) {
     const size_t old = m_out.size(), grow = ins.size() * 33;
@@ -1504,6 +1531,92 @@ void Bridge::commitHud() {
   }
   if (log) LOG_INFO("HUD frame %u: %zu projection inserts", m_frameSerial, ins.size());
   m_hud.clear();
+}
+
+// Frame interpolation: a direct position-matrix load (GXLoadPosMtxImm: 12 words at a row boundary) is
+// recorded with the offset of its first value word; any other write to rows 0x00-0x77 ends the row's record.
+void Bridge::recordMtx(const uint8_t* p, uint32_t first, uint32_t count) {
+  if (count == 12 && (first & 3) == 0 && first + 12 <= 0x78) {
+    gxinterp::MtxRec r;
+    r.off = (uint32_t)m_out.size() + 5;
+    r.row = (uint8_t)(first >> 2);
+    for (int k = 0; k < 12; k++) {
+      r.bits[k] = be32(p + 5 + 4 * k);
+      memcpy(&r.m[k], &r.bits[k], 4);
+    }
+    const int idx = (int)m_meta.mtx.size();
+    if (idx >= 0x7FFF) {
+      m_interpBad = true;
+      return;
+    }
+    m_meta.mtx.push_back(r);
+    for (int k = 0; k < 3; k++) m_meta.lastRow[r.row + k] = (int16_t)idx, m_liveRec[r.row + k] = (int16_t)idx;
+    return;
+  }
+  const uint32_t last = std::min(first + count, 0x78u);
+  for (uint32_t row = first >> 2; row * 4 < last; row++) m_meta.lastRow[row] = -1, m_liveRec[row] = -1;
+}
+
+// A whole projection block about to be emitted at m_out[start] (the bytes are read back after it is out).
+void Bridge::recordProj(size_t start) {
+  gxinterp::ProjRec r;
+  r.off = (uint32_t)start + 5;
+  m_meta.lastProj = (int32_t)m_meta.proj.size();
+  m_meta.proj.push_back(r);
+}
+
+// Which matrix records the draw uses, and with which projection kind; the first draw keys the record.
+void Bridge::noteDraw(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs, uint32_t stride) {
+  const bool persp = m_projType == 0;
+  auto mix = [](uint64_t h, uint64_t v) { return h ^ (v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2)); };
+  const uint64_t k2 = mix(mix(mix(mix(mix(p[0], count), m_tex[0].image3 & 0xFFFFFF), m_tex[0].image0),
+                              field(m_genMode, 4, 10)), m_bp41 & 0xFFFF);
+  const uint64_t k1 = mix(k2, m_arrays[0].base);
+  auto mark = [&](uint32_t row) {
+    const int i = m_liveRec[row & 63];
+    if (i < 0) {
+      if (persp) m_meta.unkeyedPersp++;
+      return;
+    }
+    gxinterp::MtxRec& r = m_meta.mtx[i];
+    r.flags |= persp ? gxinterp::kPersp : gxinterp::kOrtho;
+    if (!(r.flags & gxinterp::kKeyed)) {
+      r.flags |= gxinterp::kKeyed;
+      r.key1 = mix(k1, r.row);
+      r.key2 = mix(k2, r.row);
+    }
+  };
+  if (attrs[0].type == 1) {  // per-vertex PNMTXIDX (the row id 0, 3, 6, ...)
+    uint64_t seen = 0;
+    const uint8_t* v = p + 3;
+    for (uint32_t n = 0; n < count; n++, v += stride) seen |= 1ull << (v[0] & 63);
+    for (int r = 0; r < 64; r++)
+      if (seen >> r & 1) mark((uint32_t)r);
+  } else {
+    mark(m_mtxIdxA & 63);
+  }
+}
+
+// End of the frame (after commitHud): fill in the projection words, shift the offsets past commitHud's
+// insertions, and decide whether the frame can be interpolated at all.
+void Bridge::finishInterp() {
+  if (!m_interpOn) return;
+  if (!m_hudIns.empty()) {  // positions before the insertions -> after
+    std::sort(m_hudIns.begin(), m_hudIns.end());
+    auto shift = [&](uint32_t& off) {
+      off += 33u * (uint32_t)(std::upper_bound(m_hudIns.begin(), m_hudIns.end(), (size_t)off) - m_hudIns.begin());
+    };
+    for (gxinterp::MtxRec& r : m_meta.mtx) shift(r.off);
+    for (gxinterp::ProjRec& r : m_meta.proj) shift(r.off);
+  }
+  for (gxinterp::ProjRec& r : m_meta.proj)
+    if (r.off + 28 <= m_out.size())
+      for (int k = 0; k < 7; k++) r.bits[k] = be32(&m_out[r.off + 4 * k]);
+    else
+      m_interpBad = true;
+  m_meta.serial = m_frameSerial;
+  m_meta.eligible = !m_interpBad && m_inMatch && !m_menuMode && m_frameHas3d &&
+                    hw::g_fastForward.load(std::memory_order_relaxed) == 1;
 }
 
 // A viewport narrower than the 640-wide screen in a match is a render-to-texture pass (the shadow
@@ -1525,6 +1638,7 @@ void Bridge::indexedXf(const uint8_t* p) {
   uint32_t addr = (uint32_t)(p[3] & 0x0F) << 8 | p[4];
   const uint8_t* src = hostPhys(m_arrays[arr].base + index * m_arrays[arr].stride);
   for (uint32_t k = 0; k < len && addr + k < 0x100; k++) m_xfMtx[addr + k] = be32(src + 4 * k);
+  if (m_interpOn && arr == 12 && addr < 0x78) m_interpBad = true;  // indexed position loads: not recorded
   putRaw(p, 5);
 }
 
@@ -1587,6 +1701,7 @@ void Bridge::xf(const uint8_t* p, uint32_t size) {
     m_projType = be32(p + 5 + 4 * (0x1026 - first));
   float kx = 1.0f, ky = 1.0f;
   if (!touchesProj) {
+    if (m_interpOn && first < 0x78) recordMtx(p, first, count);
     putRaw(p, size);
     // The viewport moved into or out of an offscreen pass after the projection was set: re-emit
     // the projection with the scale the new state wants.
@@ -1598,7 +1713,10 @@ void Bridge::xf(const uint8_t* p, uint32_t size) {
   }
   projScale(m_projType, kx, ky);
   m_projKx = kx, m_projKy = ky;
+  const bool wholeProj = first == 0x1020 && count == 7 && size == 5 + 4 * 7;
+  if (m_interpOn && !wholeProj) m_interpBad = true;  // partial projection writes are not recorded
   if (kx == 1.0f && ky == 1.0f) {
+    if (m_interpOn && wholeProj) recordProj(m_out.size());
     putRaw(p, size);
     return;
   }
@@ -1654,6 +1772,7 @@ void Bridge::command(const uint8_t* p, uint32_t size) {
 
 void Bridge::endFrame() {
   commitHud();
+  finishInterp();  // after commitHud: its insertions shift the recorded offsets
   m_vpLog.clear();
   if (m_arrayBytes > 0x00600000) {  // Aurora stages 8 MiB of storage (arrays) per frame
     static int reported = 0;
@@ -1763,6 +1882,7 @@ void Bridge::endFrame() {
     cv.wait(lk, [&] { return consumed || shutdown; });
     ready.swap(m_out);
     m_out.clear();
+    readyMeta.swap(m_meta);
     hasReady = true;
     consumed = false;
     cv.notify_all();
@@ -1787,13 +1907,19 @@ void Bridge::endFrame() {
   }
   // Aurora has consumed the previous frame (pipelined) or this one (lockstep): the buffers only those
   // frames used can be reused.
-  m_cur ^= 1;
+  m_cur = (m_cur + 1) % kSlots;
   m_arenas[m_cur].reset();
   m_retired[m_cur].clear();
   if (kLockstep) {
-    m_arenas[m_cur ^ 1].reset();
-    m_retired[m_cur ^ 1].clear();
+    for (int k = 0; k < kSlots; k++) {
+      m_arenas[k].reset();
+      m_retired[k].clear();
+    }
   }
+  m_meta.clear();
+  for (int16_t& r : m_liveRec) r = -1;
+  m_interpBad = false;
+  m_interpOn = interpWanted.load(std::memory_order_relaxed) && !kLockstep;
   m_drawInFrame = 0;
   // The quarter-break loading screen (no 3D) runs while the game still reports the match: a frame
   // without 3D there is a menu too.
@@ -1820,13 +1946,18 @@ void Bridge::endFrame() {
 
 void init() { gxfifo::setSink(&g_bridge); }
 
-bool takeFrame(std::vector<uint8_t>& out, int timeoutMs) {
+bool takeFrame(std::vector<uint8_t>& out, int timeoutMs) { return takeFrame(out, nullptr, timeoutMs); }
+
+bool takeFrame(std::vector<uint8_t>& out, gxinterp::FrameMeta* meta, int timeoutMs) {
   std::unique_lock lk(g_bridge.mutex);
   if (!g_bridge.cv.wait_for(lk, std::chrono::milliseconds(timeoutMs), [] { return g_bridge.hasReady; })) return false;
   out.swap(g_bridge.ready);
+  if (meta) meta->swap(g_bridge.readyMeta);
   g_bridge.hasReady = false;
   return true;
 }
+
+void setInterpolation(bool on) { g_bridge.interpWanted.store(on, std::memory_order_relaxed); }
 
 void frameConsumed() {
   std::lock_guard lk(g_bridge.mutex);

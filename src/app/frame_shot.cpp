@@ -89,7 +89,9 @@ void save(uint64_t frame, const std::vector<uint8_t>& tiled) {
       }
   std::error_code ec;
   std::filesystem::create_directories("build/shots", ec);
-  std::string base = "build/shots/frame_" + std::to_string(frame);
+  const uint64_t sub = frame >> 56;
+  std::string base = "build/shots/frame_" + std::to_string(frame & ((1ull << 56) - 1));
+  if (sub) base += "_s" + std::to_string(sub - 1);
   writePng(base + ".png", rgb, kW, kH);
   writePng(base + "_alpha.png", alpha, kW, kH);
   LOG_INFO("saved %s.png", base.c_str());
@@ -111,6 +113,19 @@ void init() {
   }
   g_stream = AuroraReadbackCreateStream();
   g_buf.resize(GXGetTexBufferSize(kW, kH, GX_TF_RGBA8, GX_FALSE, 0));
+}
+
+void captureSub(uint64_t frame, int sub) {
+  static const bool on = getenv("MGTT_SHOT_SUB") != nullptr;
+  alignas(32) static uint8_t keys[8][32];  // copy identities of sub-frame shots
+  if (!on || !g_stream || !g_wanted.count(frame) || sub < 0 || sub > 6) return;
+  const uint64_t id = frame | (uint64_t)(sub + 1) << 56;
+  uint8_t* key = keys[(frame * 7 + (uint64_t)sub) % 8];
+  GXSetTexCopySrc(0, 0, kW, kH);
+  GXSetTexCopyDst(kW, kH, GX_TF_RGBA8, GX_FALSE);
+  GXCopyTex(key, GX_FALSE);
+  AuroraReadbackCopySrc src{id, key};
+  if (AuroraReadbackCaptureCopies(g_stream, &src, 1)) g_pending.insert(id);
 }
 
 void capture(uint64_t frame) {

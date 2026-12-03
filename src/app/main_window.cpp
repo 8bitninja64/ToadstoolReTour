@@ -3,6 +3,7 @@
 #include "boot.h"
 #include "audio_out.h"
 #include "gx_bridge.h"
+#include "gx_interp.h"
 #include "hw.h"
 #include "log.h"
 #include "first_start.h"
@@ -47,7 +48,9 @@
 #include <dolphin/vi.h>
 #include <aurora/texture.hpp>  // after the dolphin headers (uses GX types)
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <mutex>
 #include <cstdlib>
 #include <cstring>
@@ -346,6 +349,56 @@ static void restartGame() {
 // Alt+Enter / F11: fullscreen. F1 or Esc: opens and closes the settings menu (pauses), unless a key
 // binding or a popup in the menu is waiting for the key. Tab (or a gamepad's right stick click):
 // fast-forward while held (or toggled, per settings).
+// Frame interpolation: presents per game frame (1 = off). frame_interpolation auto follows the display's
+// refresh rate (120 Hz -> 2, 240 Hz -> 4); MGTT_INTERP=<n> overrides the setting (tests). Fast-forward
+// turns it off, and a dynamic cap lowers K when the sub-frames do not fit into a game frame.
+static int g_interpCap = 4;
+static int displayRefreshFactor() {
+  static int cached = 1;
+  static auto lastQuery = std::chrono::steady_clock::time_point{};
+  const auto now = std::chrono::steady_clock::now();
+  if (now - lastQuery < std::chrono::seconds(2)) return cached;
+  lastQuery = now;
+  cached = 1;
+  if (SDL_Window* win = aurora_get_window())
+    if (const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win)))
+      if (mode->refresh_rate > 0) cached = (int)std::floor(mode->refresh_rate / 59.94f + 0.05f);
+  return cached < 1 ? 1 : cached > 4 ? 4 : cached;
+}
+static int interpFactor() {
+  static const int env = getenv("MGTT_INTERP") ? atoi(getenv("MGTT_INTERP")) : -1;
+  int f = env >= 0 ? env : (int)settings::get().frameInterp;
+  if (f == 1) f = displayRefreshFactor();
+  if (f < 2 || hw::g_fastForward.load(std::memory_order_relaxed) != 1) return 1;
+  return std::min(f > 4 ? 4 : f, g_interpCap);
+}
+static bool interpObjects() {
+  static const char* env = getenv("MGTT_INTERP_OBJECTS");
+  return env ? atoi(env) != 0 : settings::get().interpObjects;
+}
+// After each game frame: when its K presents took more than 80% of a game frame of work (begin/process/end
+// without the pacing waits) for 30 frames in a row, K drops by one for 15 s.
+static void noteInterpWork(int k, double ms) {
+  static int slow = 0;
+  static auto lowered = std::chrono::steady_clock::time_point{};
+  // A heavy scene passes: after 15 s the full K is tried again (and lowered again within 30 frames).
+  if (g_interpCap < 4 && std::chrono::steady_clock::now() - lowered > std::chrono::seconds(15)) g_interpCap = 4;
+  static const bool guard = !getenv("MGTT_INTERP_GUARD") || atoi(getenv("MGTT_INTERP_GUARD")) != 0;  // 0: tests
+  if (k < 2 || !guard) return;
+  slow = ms > 0.8 * 1001.0 / 60.0 ? slow + 1 : 0;
+  if (slow >= 30 && g_interpCap > 1) {
+    g_interpCap = k - 1;
+    slow = 0;
+    lowered = std::chrono::steady_clock::now();
+    LOG_WARN("frame interpolation: %d presents per frame take %.1f ms; lowered to %d", k, ms, g_interpCap);
+  }
+}
+static uint64_t hashBytes(const uint8_t* p, uint32_t n) {  // MGTT_INTERP_VERIFY (debug only)
+  uint64_t h = 1469598103934665603ull;
+  for (uint32_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
+  return h;
+}
+
 static void handleHotkeys() {
   static bool wasDown = false, escWasDown = false, ffWas = false, ffOn = false;
   const bool* keys = SDL_GetKeyboardState(nullptr);
@@ -706,6 +759,7 @@ int main(int argc, char** argv) {
   std::thread([] { sched::runMainThread(guest::g_boot.entry); }).detach();
 
   std::vector<uint8_t> frame;
+  gxinterp::FrameMeta prevMeta, curMeta;  // frame interpolation records of frames N-1 and N
   uint64_t frames = 0;
   bool exiting = false;
   bool holding = false;  // a guest frame kept (not consumed) while paused
@@ -766,101 +820,180 @@ int main(int argc, char** argv) {
     pollPads();
     const bool paused = overlay::isOpen();
 
+    // Frame interpolation (experimental, gx_interp.h): K presents per game frame in a match. The bridge
+    // records matrix loads while it is wanted; sub-frames are only made for frames prepare() accepts.
+    const int kWanted = paused ? 1 : interpFactor();
+    gxbridge::setInterpolation(kWanted > 1);
+
     // While paused the last frame is shown again (its data stays valid: the guest waits at
     // the next handoff), so the menu has something to draw over.
-    bool haveFrame = holding || gxbridge::takeFrame(frame, 8);
+    const bool fresh = !holding && gxbridge::takeFrame(frame, &curMeta, 8);
+    bool haveFrame = holding || fresh;
     if (!haveFrame && !paused) continue;
     if (paused) std::this_thread::sleep_for(std::chrono::milliseconds(12));
 
     using clk = std::chrono::steady_clock;
     static double tBegin = 0, tProc = 0, tEnd = 0;
-    auto t0 = clk::now();
-    bool began = aurora_begin_frame();
-    auto t1 = clk::now();
-    if (began) {
-      static const bool empty = getenv("MGTT_EMPTY_FRAMES") != nullptr;  // pacing diagnostics
-      static const bool memWatch = getenv("MGTT_MEMWATCH") != nullptr;  // leak hunting
-      size_t before = memWatch ? processMemory() : 0;
-      if (haveFrame && !empty) GXCallDisplayList(frame.data(), (u32)frame.size());
-      if (haveFrame && !holding) frameshot::capture(consumedFrames);
-      frameshot::poll();
-      screenshot::poll();
-      overlay::draw(fps, consumedFrames);
-      // Once the FIFO is processed Aurora holds its own copies of everything it read from
-      // guest memory: let the game build its next frame while this one is presented.
-      aurora::gx::fifo::drain();
-      if (memWatch) {
-        size_t after = processMemory();
-        if (after > before + (256u << 20)) {
-          LOG_ERROR("frame %llu grew the process by %zu MB (%zu bytes of commands); saved build/leakframe.bin",
-                    (unsigned long long)frames, (after - before) >> 20, frame.size());
-          if (FILE* f = fopen("build/leakframe.bin", "wb")) {
-            fwrite(frame.data(), 1, frame.size(), f);
-            fclose(f);
+    const int K = fresh && !paused && kWanted > 1 ? kWanted : 1;
+    bool interp = false;
+    static const bool interpStats = getenv("MGTT_INTERP_STATS") != nullptr;
+    static const bool interpCheck = getenv("MGTT_INTERP_CHECK") != nullptr;
+    static const bool interpVerify = getenv("MGTT_INTERP_VERIFY") != nullptr;
+    static gxinterp::Stats istats;
+    static uint64_t offsetErrors = 0, bufferChanges = 0, buffersChecked = 0;
+    std::vector<uint64_t> bufHashes;
+    if (fresh) {
+      if (K > 1) interp = gxinterp::prepare(prevMeta, curMeta, interpObjects(), interpStats ? &istats : nullptr);
+      if (interpCheck && curMeta.eligible) offsetErrors += gxinterp::checkOffsets(frame, curMeta);
+      if (interpVerify && interp)
+        for (auto& [ptr, size] : curMeta.buffers) bufHashes.push_back(hashBytes(ptr, size));
+    }
+    const int n = interp ? K : 1;
+    static const float forceAlpha = getenv("MGTT_INTERP_FORCE_ALPHA") ? (float)atof(getenv("MGTT_INTERP_FORCE_ALPHA")) : -1.0f;
+    // A frame that is not interpolated (camera cut) while interpolation runs is shown when the real
+    // frame would have been, so the cadence does not jump.
+    const int64_t P = 1001000000ll / 60;
+    const int64_t lateBy = !interp && K > 1 && curMeta.eligible ? (int64_t)(K - 1) * P / K : 0;
+    int64_t base = 0;
+    double work = 0;
+    const unsigned long long frameId = consumedFrames;  // shots of every sub-frame carry the game frame's number  // ms of begin + process + end over the sub-frames (dynamic K guard)
+    for (int j = 0; j < n; j++) {
+      const bool last = j == n - 1;
+      const float alpha = forceAlpha >= 0.0f ? forceAlpha : (float)(j + 1) / n;
+      auto t0 = clk::now();
+      bool began = aurora_begin_frame();
+      auto t1 = clk::now();
+      if (began) {
+        static const bool empty = getenv("MGTT_EMPTY_FRAMES") != nullptr;  // pacing diagnostics
+        static const bool memWatch = getenv("MGTT_MEMWATCH") != nullptr;  // leak hunting
+        size_t before = memWatch ? processMemory() : 0;
+        if (!last) gxinterp::apply(frame, curMeta, alpha);
+        if (haveFrame && !empty) GXCallDisplayList(frame.data(), (u32)frame.size());
+        // After a sub-frame, the XF state the next submission starts from is the real frame's.
+        if (!last && !curMeta.restoreTail.empty())
+          GXCallDisplayList(curMeta.restoreTail.data(), (u32)curMeta.restoreTail.size());
+        if (haveFrame && !holding) {
+          if (last) frameshot::capture(frameId);
+          else frameshot::captureSub(frameId, j);
+        }
+        frameshot::poll();
+        screenshot::poll();
+        overlay::draw(fps, consumedFrames);
+        // Once the FIFO is processed Aurora holds its own copies of everything it read from
+        // guest memory: let the game build its next frame while this one is presented.
+        aurora::gx::fifo::drain();
+        if (!last) gxinterp::restore(frame, curMeta);
+        if (memWatch) {
+          size_t after = processMemory();
+          if (after > before + (256u << 20)) {
+            LOG_ERROR("frame %llu grew the process by %zu MB (%zu bytes of commands); saved build/leakframe.bin",
+                      (unsigned long long)frames, (after - before) >> 20, frame.size());
+            if (FILE* f = fopen("build/leakframe.bin", "wb")) {
+              fwrite(frame.data(), 1, frame.size(), f);
+              fclose(f);
+            }
           }
         }
       }
+      if (j == 0) {
+        if (haveFrame && !paused) {
+          gxbridge::frameConsumed();
+          holding = false;
+          fpsFrames++;
+          consumedFrames++;
+        } else if (haveFrame) {
+          holding = true;
+        }
+        // Devices stop only once a frame is held: the game needs retraces to finish that frame.
+        hw::g_paused.store(paused && holding);
+      }
+      if (began) {
+        // Present game frames on the VI retrace tick (the game has already been released to build the
+        // next one): frames finished early or late in a period no longer shift the presentation, which
+        // otherwise swung between ~9 and ~27 ms apart around the 60 Hz average. With vsync the display
+        // paces instead. Interpolated sub-frames go out on sub-ticks: alpha 1/K at the tick, the real
+        // frame (K-1)/K of a period later.
+        static const bool tickPacing = !getenv("MGTT_NO_TICK_PACING");
+        const bool shown = haveFrame && !paused;  // a new game frame (not the held one under the menu)
+        const auto tp = clk::now();
+        if (tickPacing && shown && !settings::get().vsync) {
+          if (j == 0) base = hw::nextRetraceNs();
+          const int64_t tick = base + (int64_t)j * P / n + lateBy;
+          const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(clk::now().time_since_epoch()).count();
+          if (tick > now && tick - now < 40'000'000) {
+            // Sleep to ~1 ms before, then spin: sleeps alone are 1 ms coarse.
+            if (tick - now > 1'500'000) std::this_thread::sleep_for(std::chrono::nanoseconds(tick - now - 1'200'000));
+            while (std::chrono::duration_cast<std::chrono::nanoseconds>(clk::now().time_since_epoch()).count() < tick) {}
+          }
+        }
+        auto t2 = clk::now();
+        aurora_end_frame();
+        auto t3 = clk::now();
+        work += std::chrono::duration<double, std::milli>((tp - t0) + (t3 - t2)).count();
+        // MGTT_PERF: frame pacing once per second, measured at presentation: game frames shown, the
+        // longest gap between two and how many gaps exceeded 20 ms (a missed 60 Hz frame), and with
+        // frame interpolation all presents and the longest gap between any two.
+        static const bool pacing = getenv("MGTT_PERF") != nullptr;
+        if (pacing && shown) {
+          static clk::time_point last_{}, lastAny{}, secStart = clk::now();
+          static int nf = 0, np = 0, hitches = 0;
+          static double worst = 0, worstAny = 0;
+          auto now = clk::now();
+          if (lastAny.time_since_epoch().count())
+            worstAny = std::max(worstAny, std::chrono::duration<double, std::milli>(now - lastAny).count());
+          lastAny = now;
+          np++;
+          if (last) {
+            if (last_.time_since_epoch().count()) {
+              double gap = std::chrono::duration<double, std::milli>(now - last_).count();
+              worst = std::max(worst, gap);
+              hitches += gap > 20.0;
+            }
+            last_ = now;
+            nf++;
+          }
+          if (now - secStart >= std::chrono::seconds(1)) {
+            LOG_INFO("pacing: %d frames/s, longest gap %.1f ms, %d over 20 ms, %d presents/s (longest %.1f ms)%s", nf, worst,
+                     hitches, np, worstAny, widescreen::inMatch() ? " (match)" : "");
+            nf = np = hitches = 0;
+            worst = worstAny = 0;
+            secStart = now;
+          }
+        }
+        tBegin += std::chrono::duration<double, std::milli>(t1 - t0).count();
+        tProc += std::chrono::duration<double, std::milli>(t2 - t1).count();
+        tEnd += std::chrono::duration<double, std::milli>(t3 - t2).count();
+        static const bool perf = getenv("MGTT_PERF") != nullptr;
+        if (perf && last && frames % 100 == 99) {
+          LOG_INFO("aurora: begin %.1f ms, process %.1f ms, end %.1f ms per frame", tBegin / 100, tProc / 100, tEnd / 100);
+          tBegin = tProc = tEnd = 0;
+        }
+      }
     }
-    if (haveFrame && !paused) {
-      gxbridge::frameConsumed();
-      holding = false;
-      fpsFrames++;
-      consumedFrames++;
-    } else if (haveFrame) {
-      holding = true;
-    }
-    // Devices stop only once a frame is held: the game needs retraces to finish that frame.
-    hw::g_paused.store(paused && holding);
-    if (began) {
-      // Present game frames on the VI retrace tick (the game has already been released to build the
-      // next one): frames finished early or late in a period no longer shift the presentation, which
-      // otherwise swung between ~9 and ~27 ms apart around the 60 Hz average. With vsync the display
-      // paces instead.
-      static const bool tickPacing = !getenv("MGTT_NO_TICK_PACING");
-      const bool shown = haveFrame && !paused;  // a new game frame (not the held one under the menu)
-      if (tickPacing && shown && !settings::get().vsync) {
-        const int64_t tick = hw::nextRetraceNs();
-        const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(clk::now().time_since_epoch()).count();
-        if (tick > now && tick - now < 40'000'000) {
-          // Sleep to ~1 ms before, then spin: sleeps alone are 1 ms coarse.
-          if (tick - now > 1'500'000) std::this_thread::sleep_for(std::chrono::nanoseconds(tick - now - 1'200'000));
-          while (std::chrono::duration_cast<std::chrono::nanoseconds>(clk::now().time_since_epoch()).count() < tick) {}
+    if (fresh) {
+      if (interpVerify && interp) {  // the buffers frame N points at must not change while it is shown again
+        for (size_t k = 0; k < bufHashes.size(); k++)
+          bufferChanges += hashBytes(curMeta.buffers[k].first, curMeta.buffers[k].second) != bufHashes[k];
+        buffersChecked += bufHashes.size();
+      }
+      noteInterpWork(interp ? n : 0, work);
+      if (interpStats) {
+        static auto statStart = clk::now();
+        if (clk::now() - statStart >= std::chrono::seconds(1)) {
+          const gxinterp::Stats& s = istats;
+          LOG_INFO("interp: K %d, %u frames, %u interpolated, %u cuts, %u no consensus, %u ineligible; per frame %.0f matched, "
+                   "%.0f camera, %.0f untouched loads, %.1f unkeyed 3D draws; prepare %.2f ms; offset errors %llu; "
+                   "buffers changed %llu of %llu",
+                   K, s.frames, s.interpolated, s.cuts, s.noConsensus, s.ineligible,
+                   s.interpolated ? (double)s.matched / s.interpolated : 0.0, s.interpolated ? (double)s.camera / s.interpolated : 0.0,
+                   s.interpolated ? (double)s.untouched / s.interpolated : 0.0,
+                   s.interpolated ? (double)s.unkeyed / s.interpolated : 0.0, s.frames ? s.prepareMs / s.frames : 0.0,
+                   (unsigned long long)offsetErrors, (unsigned long long)bufferChanges, (unsigned long long)buffersChecked);
+          istats = {};
+          statStart = clk::now();
         }
       }
-      auto t2 = clk::now();
-      aurora_end_frame();
-      auto t3 = clk::now();
-      // MGTT_PERF: frame pacing once per second, measured at presentation: game frames shown, the
-      // longest gap between two and how many gaps exceeded 20 ms (a missed 60 Hz frame).
-      static const bool pacing = getenv("MGTT_PERF") != nullptr;
-      if (pacing && shown) {
-        static clk::time_point last{}, secStart = clk::now();
-        static int n = 0, hitches = 0;
-        static double worst = 0;
-        auto now = clk::now();
-        if (last.time_since_epoch().count()) {
-          double gap = std::chrono::duration<double, std::milli>(now - last).count();
-          worst = std::max(worst, gap);
-          hitches += gap > 20.0;
-        }
-        last = now;
-        n++;
-        if (now - secStart >= std::chrono::seconds(1)) {
-          LOG_INFO("pacing: %d frames/s, longest gap %.1f ms, %d over 20 ms%s", n, worst, hitches,
-                   widescreen::inMatch() ? " (match)" : "");
-          n = hitches = 0;
-          worst = 0;
-          secStart = now;
-        }
-      }
-      tBegin += std::chrono::duration<double, std::milli>(t1 - t0).count();
-      tProc += std::chrono::duration<double, std::milli>(t2 - t1).count();
-      tEnd += std::chrono::duration<double, std::milli>(t3 - t2).count();
-      static const bool perf = getenv("MGTT_PERF") != nullptr;
-      if (perf && frames % 100 == 99) {
-        LOG_INFO("aurora: begin %.1f ms, process %.1f ms, end %.1f ms per frame", tBegin / 100, tProc / 100, tEnd / 100);
-        tBegin = tProc = tEnd = 0;
-      }
+      prevMeta.swap(curMeta);  // N's records pair with N+1's
     }
     auto now = clk::now();
     double span = std::chrono::duration<double>(now - fpsStart).count();

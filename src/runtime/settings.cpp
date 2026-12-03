@@ -85,6 +85,8 @@ static void applySetting(const std::string& key, const std::string& v) {
   else if (key == "hq_effects") s.hqEffects = parseBool(v);
   else if (key == "fullscreen") s.fullscreen = parseBool(v);
   else if (key == "vsync") s.vsync = parseBool(v);
+  else if (key == "frame_interpolation") s.frameInterp = v == "auto" ? 1u : (uint32_t)atoi(v.c_str());
+  else if (key == "interp_objects") s.interpObjects = parseBool(v);
   else if (key == "msaa") s.msaa = (uint32_t)atoi(v.c_str());
   else if (key == "anisotropy") s.anisotropy = (uint32_t)atoi(v.c_str());
   else if (key == "force_anisotropy") s.forceAnisotropy = parseBool(v);
@@ -124,6 +126,7 @@ static void sanitize() {
   Settings& s = g_settings;
   if (s.msaa != 1 && s.msaa != 2 && s.msaa != 4 && s.msaa != 8) s.msaa = 4;
   if (s.anisotropy < 1) s.anisotropy = 1;
+  if (s.frameInterp > 4) s.frameInterp = 4;
   if (s.fov < 80) s.fov = 80;
   if (s.fov > 130) s.fov = 130;
   // 0 = no limit; anything else at least 4:3 (NaN -> 16:9)
@@ -216,6 +219,10 @@ void save() {
       << "hq_effects = " << (s.hqEffects ? "on" : "off") << "   # the game's screen-capture effects at full resolution (on) or the original half resolution (off)\n"
       << "fullscreen = " << (s.fullscreen ? "on" : "off") << "   # Alt+Enter / F11 toggles\n"
       << "vsync = " << (s.vsync ? "on" : "off") << "\n"
+      << "frame_interpolation = "
+      << (s.frameInterp == 0 ? std::string("off") : s.frameInterp == 1 ? std::string("auto") : std::to_string(s.frameInterp))
+      << "   # experimental: off | auto (match the display: 120 Hz -> 2, 240 Hz -> 4) | 2 | 3 | 4 presents per game frame (3D shown up to a frame later)\n"
+      << "interp_objects = " << (s.interpObjects ? "on" : "off") << "   # frame interpolation also moves objects along their own path (off: camera only)\n"
       << "msaa = " << s.msaa << "   # 1 2 4 8\n"
       << "anisotropy = " << s.anisotropy << "   # 1..16 (anisotropic filtering level; next start)\n"
       << "force_anisotropy = " << (s.forceAnisotropy ? "on" : "off") << "   # on: every mipmapped texture (sharper distant ground); off: only where the game asks\n"
