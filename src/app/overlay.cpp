@@ -370,6 +370,25 @@ bool drawDisplay(settings::Settings& st) {
     changed = true;
   }
   nextStartNote();
+  ImGui::BeginDisabled(st.anisotropy <= 1);
+  changed |= ImGui::Checkbox("Anisotropic filtering on all 3D textures", &st.forceAnisotropy);
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("Sharper fairways and greens in the distance. Off = only the textures the game\n"
+                      "itself marks for anisotropic filtering get it. HUD and text are never affected.");
+  {
+    // Quarter steps; the hardware field has 1/32 steps, so ini values in between still work.
+    int q = (int)lroundf(st.lodBias * 4.0f);
+    char fmt[48];
+    snprintf(fmt, sizeof(fmt), q == 0 ? "0 (original)" : "%+.2f", st.lodBias);
+    if (ImGui::SliderInt("Texture mip bias", &q, -6, 4, fmt)) {
+      st.lodBias = q / 4.0f;
+      changed = true;
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Negative = sharper distant textures (can shimmer), positive = softer.\n"
+                        "Mipmapped 3D textures only; applies immediately.");
+  }
   changed |= ImGui::Checkbox("Load texture packs (Textures/GFTE01)", &st.texturePacks);
   nextStartNote();
   changed |= ImGui::Checkbox("Dump textures (for pack makers)", &st.dumpTextures);

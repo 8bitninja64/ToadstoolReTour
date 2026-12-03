@@ -35,6 +35,29 @@ namespace {
 uint32_t be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 uint32_t field(uint32_t v, int bits, int shift) { return (v >> shift) & ((1u << bits) - 1); }
 
+// Texture filtering (BP TEX_MODE0, 0x80-0x83 / 0xA0-0xA3) for mipmapped textures only: min filter
+// bits 5-7 = 1, 2, 5, 6 (*_MIP_*). Textures without mips (HUD, fonts, EFB copies) are never touched.
+// - force_anisotropy: max_aniso (bits 19-20) -> GX_ANISO_4, which Aurora maps to the anisotropy setting.
+//   The game itself asks for ANISO_4 on some in-match textures and ANISO_1 on the rest.
+// - lod_bias: added to the s2.5 lod_bias field (bits 9-16; the game writes 0 everywhere), which Aurora
+//   passes to textureSampleBias. Negative = sharper.
+// MGTT_TEXF_AB=<frames>: debug A/B, the rewrite is on for <frames> bridge frames, then off as long, etc.
+uint32_t tuneTexMode0(uint32_t v, uint64_t frame) {
+  const uint32_t minf = field(v, 3, 5);
+  if (minf != 1 && minf != 2 && minf != 5 && minf != 6) return v;
+  static const int ab = getenv("MGTT_TEXF_AB") ? atoi(getenv("MGTT_TEXF_AB")) : 0;
+  if (ab > 0 && (frame / (uint64_t)ab) % 2 == 1) return v;
+  const settings::Settings& st = settings::get();
+  if (st.forceAnisotropy && st.anisotropy > 1) v = (v & ~(3u << 19)) | (2u << 19);
+  const int add = (int)lroundf(st.lodBias * 32.0f);
+  if (add != 0) {
+    int b = (int)(int8_t)field(v, 8, 9) + add;
+    b = b < -128 ? -128 : b > 127 ? 127 : b;
+    v = (v & ~(0xFFu << 9)) | ((uint32_t)(uint8_t)b << 9);
+  }
+  return v;
+}
+
 uint8_t* hostPhys(uint32_t phys) { return guest::g_mem + (phys & guest::kMemMask); }
 
 // Copies of guest memory for the frame being built. Aurora reads vertex arrays and TLUTs when it
@@ -573,6 +596,14 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
     case 4: t.image2 = v; t.dirty = true; break;
     case 5: t.image3 = v; t.dirty = true; break;
     case 6: t.tlut = v; t.dirty = true; break;
+    }
+    if (kind == 0) {  // the game's value stays in t.mode0 / m_bpShadow; Aurora gets the tuned one
+      const uint32_t nv = tuneTexMode0(v, m_frameSerial);
+      if (nv != v) {
+        const uint8_t fixed[5] = {0x61, (uint8_t)(nv >> 24), (uint8_t)(nv >> 16), (uint8_t)(nv >> 8), (uint8_t)nv};
+        putRaw(fixed, 5);
+        return;
+      }
     }
     putRaw(raw, 5);
     return;

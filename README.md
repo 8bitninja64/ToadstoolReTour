@@ -11,8 +11,8 @@ See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md
 
 ## Playing
 - **F1** (or Esc, Z+Start on a GameCube pad, Back/View on a PC pad): settings menu, pauses the game.
-  Display (widescreen, resolution and supersampling, anti-aliasing, sharpening, colour and colour-blind
-  filters, texture packs), Game (skip intro, fast-forward, unlock everything), Audio, Controls (rebinding),
+  Display (widescreen, resolution and supersampling, anti-aliasing, anisotropic filtering and mip bias,
+  sharpening, colour and colour-blind filters, texture packs), Game (skip intro, fast-forward, unlock everything), Audio, Controls (rebinding),
   Disc, Update.
 - **F12**: screenshot of the game image at its rendered resolution, saved to the Screenshots folder in the
   user data folder (next to settings.ini).

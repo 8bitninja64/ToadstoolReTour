@@ -1,9 +1,10 @@
-param([string]$Name, [string]$Keys, [string]$Shots, [int]$Wait = 90, [switch]$FreshCard, [string]$Env = "", [string]$CardFrom = "")
+param([string]$Name, [string]$Keys, [string]$Shots, [int]$Wait = 90, [switch]$FreshCard, [string]$Env = "", [string]$CardFrom = "", [string]$Set = "")
 # Isolated scripted test run. Game output stays local in build/runs/<Name> (git-ignored): its own working dir
 # (MGTT_SHOT writes build/shots there) and its own APPDATA (a copy of your save, settings and shader caches,
 # unless -FreshCard or -CardFrom <Card A folder>), so several runs can go side by side. Windowed 960x540.
 #   powershell -ExecutionPolicy Bypass -File tools/dev/scripted_run.ps1 -Name t1 -Keys "900:START,1000:START,..." `
 #     -Shots "2000-4000/200" [-Wait 90] [-Env "MGTT_POKE=8022A3CE=FFFF/16;MGTT_WATCHDOG=30"]
+#     [-Set "lod_bias=-1,force_anisotropy=off"]   (settings for this run, appended to MGTT_SET; , separated)
 #   python -I tools/dev/contact_sheet.py build/runs/t1   (sheet.png with frame numbers)
 # Menus ignore input during their opening animations (wall-clock based); long putts need A every <= 40 frames.
 # Prints module loads, errors and the screenshots taken.
@@ -25,7 +26,7 @@ $psi.UseShellExecute = $false; $psi.RedirectStandardError = $true; $psi.Redirect
 $psi.EnvironmentVariables["APPDATA"] = "$root\appdata"
 $psi.EnvironmentVariables["MGTT_INPUT"] = $Keys
 $psi.EnvironmentVariables["MGTT_SHOT"] = $Shots
-$psi.EnvironmentVariables["MGTT_SET"] = "window_width=960;window_height=540;update_check=off;msaa=1"
+$psi.EnvironmentVariables["MGTT_SET"] = "window_width=960;window_height=540;update_check=off;msaa=1" + $(if ($Set) { ";" + ($Set -replace ",", ";") } else { "" })
 foreach ($kv in ($Env -split ";" | Where-Object { $_ })) { $k, $v = $kv -split "=", 2; $psi.EnvironmentVariables[$k] = $v }
 $p = [System.Diagnostics.Process]::Start($psi)
 $e = $p.StandardError.ReadToEndAsync(); $o = $p.StandardOutput.ReadToEndAsync()

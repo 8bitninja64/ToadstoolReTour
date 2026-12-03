@@ -31,7 +31,9 @@ struct Settings {
   bool fullscreen = false;
   bool vsync = false;
   uint32_t msaa = 4;            // 1, 2, 4, 8
-  uint32_t anisotropy = 16;     // 1..16
+  uint32_t anisotropy = 16;     // 1..16 (Aurora's level for textures that ask for anisotropic filtering)
+  bool forceAnisotropy = true;  // apply it to every mipmapped texture, not only those the game marks (live)
+  float lodBias = 0.0f;         // -1.5..1.0, added to the mip LOD of mipmapped textures (negative = sharper; live)
   float resolutionScale = 0.0f;  // 0: render at the window size; N: N x 480 lines (3 = 1440p)
   uint32_t ssaa = 1;            // with resolutionScale 0: render at N x the window size (supersampling), 1..4
   Downscale downscale = Downscale::Auto;

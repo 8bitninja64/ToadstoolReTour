@@ -61,6 +61,8 @@ static void applySetting(const std::string& key, const std::string& v) {
   else if (key == "vsync") s.vsync = parseBool(v);
   else if (key == "msaa") s.msaa = (uint32_t)atoi(v.c_str());
   else if (key == "anisotropy") s.anisotropy = (uint32_t)atoi(v.c_str());
+  else if (key == "force_anisotropy") s.forceAnisotropy = parseBool(v);
+  else if (key == "lod_bias") s.lodBias = (float)atof(v.c_str());
   else if (key == "backend") s.backend = v;
   else if (key == "resolution_scale") s.resolutionScale = (float)atof(v.c_str());
   else if (key == "ssaa") s.ssaa = (uint32_t)atoi(v.c_str());
@@ -94,6 +96,8 @@ static void sanitize() {
   if (s.msaa != 1 && s.msaa != 2 && s.msaa != 4 && s.msaa != 8) s.msaa = 4;
   if (s.anisotropy < 1) s.anisotropy = 1;
   if (s.anisotropy > 16) s.anisotropy = 16;
+  if (!(s.lodBias >= -1.5f)) s.lodBias = s.lodBias < 0.0f ? -1.5f : 0.0f;  // NaN -> 0
+  if (s.lodBias > 1.0f) s.lodBias = 1.0f;
   if (s.resolutionScale < 0.0f) s.resolutionScale = 0.0f;
   // Up to 16x (7680 lines); the renderer also clamps to the GPU's largest texture.
   if (s.resolutionScale > 16.0f) s.resolutionScale = 16.0f;
@@ -172,7 +176,9 @@ void save() {
       << "fullscreen = " << (s.fullscreen ? "on" : "off") << "   # Alt+Enter / F11 toggles\n"
       << "vsync = " << (s.vsync ? "on" : "off") << "\n"
       << "msaa = " << s.msaa << "   # 1 2 4 8\n"
-      << "anisotropy = " << s.anisotropy << "   # 1..16\n"
+      << "anisotropy = " << s.anisotropy << "   # 1..16 (anisotropic filtering level; next start)\n"
+      << "force_anisotropy = " << (s.forceAnisotropy ? "on" : "off") << "   # on: every mipmapped texture (sharper distant ground); off: only where the game asks\n"
+      << "lod_bias = " << s.lodBias << "   # -1.5..1.0 mip bias for mipmapped textures (negative = sharper, may shimmer; 0 = original)\n"
       << "resolution_scale = " << s.resolutionScale << "   # 0 = window size; N = N x 480 lines (3 = 1440p, 4.5 = 2160p, 8 = 3840p)\n"
       << "ssaa = " << s.ssaa << "   # with resolution_scale 0: render at N x the window size (supersampling), 1..4\n"
       << "downscale_filter = " << downscaleName(s.downscale) << "   # auto | bilinear | area | bicubic\n"

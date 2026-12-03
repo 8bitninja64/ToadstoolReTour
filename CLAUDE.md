@@ -107,6 +107,10 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   [0x802D7E64]). CameraApply 800179F0, cull data 8001EA5C, sphere test 8001ECC0, world-to-screen 8001EBAC. In a
   match the retrace hook writes aspect*A/(4/3); projScale skips perspectives whose p11/p00 is that value; the
   8001EBAC post-hook (hooks.txt) maps x back to 4:3 space for the centered HUD. MGTT_WIDE_CAMERA=0, MGTT_WIDE_POINT=0.
+- Texture filtering: Bridge::bp rewrites TEX_MODE0 (0x80-0x83/0xA0-0xA3) of mipmapped textures only (tuneTexMode0):
+  force_anisotropy -> GX_ANISO_4 (Aurora maps it to the anisotropy level), lod_bias added to the s2.5 field (live).
+  t.mode0/m_bpShadow keep the game's value. MGTT_TEXF_AB=<n>: rewrite on/off every n bridge frames (in-process A/B).
+  scripted_run.ps1 -Set "k=v,k=v" appends settings to MGTT_SET.
 - Texture preloading (BP 0x60-0x63) is modelled in the bridge (TMEM copy; MGTT_GX_PRELOADLOG=1, MGTT_GX_NOPRELOAD=1).
 - Scripted test runs: tools/dev/scripted_run.ps1 (isolated APPDATA + working dir, side by side) and
   tools/dev/contact_sheet.py. Host features (F1 menu, Tab fast-forward) with real keys and window captures:
