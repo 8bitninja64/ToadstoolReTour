@@ -107,6 +107,11 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   [0x802D7E64]). CameraApply 800179F0, cull data 8001EA5C, sphere test 8001ECC0, world-to-screen 8001EBAC. In a
   match the retrace hook writes aspect*A/(4/3); projScale skips perspectives whose p11/p00 is that value; the
   8001EBAC post-hook (hooks.txt) maps x back to 4:3 space for the centered HUD. MGTT_WIDE_CAMERA=0, MGTT_WIDE_POINT=0.
+- FOV (fov %): `?0x800179F0 = CameraFov` pre-hook scales the main camera's fovY (+0x2C) just before CameraApply
+  builds the projection (the game rewrites fovY at cuts and per frame in some phases; its value is tracked as the
+  base, given back at 100 % / outside a match). MGTT_FOV_LOG=1. Menus: projScale kx = menuKx() (menu_max_aspect
+  pillarbox; 3D menu backgrounds then show more instead of bars). hq_effects: the in-match 640x480 mip capture is
+  copied at full size (MGTT_HQ_EFFECTS=0/1).
 - Texture filtering: Bridge::bp rewrites TEX_MODE0 (0x80-0x83/0xA0-0xA3) of mipmapped textures only (tuneTexMode0):
   force_anisotropy -> GX_ANISO_4 (Aurora maps it to the anisotropy level), lod_bias added to the s2.5 field (live).
   t.mode0/m_bpShadow keep the game's value. MGTT_TEXF_AB=<n>: rewrite on/off every n bridge frames (in-process A/B).

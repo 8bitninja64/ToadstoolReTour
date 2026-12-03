@@ -11,7 +11,7 @@ See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md
 
 ## Playing
 - **F1** (or Esc, Z+Start on a GameCube pad, Back/View on a PC pad): settings menu, pauses the game.
-  Display (widescreen, resolution and supersampling, anti-aliasing, anisotropic filtering and mip bias,
+  Display (widescreen and field of view, ultrawide menu limit, resolution and supersampling, anti-aliasing, anisotropic filtering and mip bias,
   sharpening, colour and colour-blind filters, texture packs), Game (skip intro, fast-forward, unlock everything,
   Discord status), Audio, Controls (keyboard rebinding, gamepad remapping, button prompts), Disc, Update.
   The menu's button hints follow the controller you used last (Xbox, PlayStation, Nintendo, GameCube or keyboard).
