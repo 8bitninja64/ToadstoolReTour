@@ -122,6 +122,12 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   interpolation must record offsets after commitHud). Kept: full-screen, world-anchored (points from the 8001EBAC
   hook, widescreen::notePoint), small-copy, scissored, no-3D, no-world-point and tall-menu frames. MGTT_HUD_LOG=<n>[,<from>],
   MGTT_HUD_GAP/DEAD/RAMP/WIDE/TALL. The power-meter golfer icon overlaps the club panel: see the bar/moving rules.
+- Frame interpolation (frame_interpolation, experimental, default off): with K > 1 the bridge records direct
+  position-matrix loads + projection blocks with m_out offsets (finishInterp shifts them past commitHud inserts);
+  gx_interp::prepare pairs them with frame N-1 (camera consensus, cut tests, object pairing), main_window presents
+  K sub-frames (apply -> GXCallDisplayList -> restoreTail -> drain -> restore), frameConsumed after sub-frame 0;
+  arenas/retired buffers have 3 slots. Ortho draws untouched. Tests: MGTT_INTERP=2|3|4, MGTT_INTERP_FORCE_ALPHA,
+  MGTT_SHOT_SUB=1 (frame_N_sJ.png), MGTT_INTERP_CHECK/VERIFY/STATS, MGTT_INTERP_GUARD=0, MGTT_INTERP_OBJECTS=0.
 - Controls: pad_glyphs.cpp labels each GC button from Aurora's live mapping in the style of the device used last
   (button_glyphs overrides); F1 > Controls remaps pad buttons (PADSetButtonMapping + PADSerializeMappings).
   MGTT_VPAD=xbox360|xboxone|ps4|ps5|switch|generic attaches a virtual SDL gamepad, MGTT_VPAD_PLAN="secs:tap|down|up:btn"
