@@ -59,6 +59,7 @@ static void applySetting(const std::string& key, const std::string& v) {
     const int pct = atoi(v.c_str());
     s.hudScale = (uint32_t)(pct < 50 ? 50 : pct > 100 ? 100 : pct);
   }
+  else if (key == "hide_hud") s.hideHud = parseBool(v);
   else if (key == "stretch_menus") s.stretchMenus = parseBool(v);
   else if (key == "wide_camera") s.wideCamera = parseBool(v);
   else if (key == "fullscreen") s.fullscreen = parseBool(v);
@@ -177,6 +178,7 @@ void save() {
       << "hud = " << (s.hud == Hud2D::Stretched ? "stretched" : s.hud == Hud2D::Edges ? "edges" : "centered")
       << "   # in-match HUD/2D: centered (4:3) | stretched | edges (at the corners of the wide screen)\n"
       << "hud_scale = " << s.hudScale << "   # in-match HUD size in percent, 50..100 (centered and edges)\n"
+      << "hide_hud = " << (s.hideHud ? "on" : "off") << "   # photo mode: no in-match HUD (F9 toggles)\n"
       << "stretch_menus = " << (s.stretchMenus ? "on" : "off") << "   # menus fill the 16:9 screen\n"
       << "wide_camera = " << (s.wideCamera ? "on" : "off") << "   # widescreen: the game's camera sees the whole wide view (no objects popping in at the sides)\n"
       << "fullscreen = " << (s.fullscreen ? "on" : "off") << "   # Alt+Enter / F11 toggles\n"

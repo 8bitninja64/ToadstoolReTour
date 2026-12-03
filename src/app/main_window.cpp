@@ -715,6 +715,14 @@ int main(int argc, char** argv) {
       if (event->type == AURORA_SDL_EVENT && event->sdl.type == SDL_EVENT_KEY_DOWN && !event->sdl.key.repeat &&
           event->sdl.key.scancode == SDL_SCANCODE_F12 && !overlay::isCapturingKey())
         screenshot::request();
+      // F9: hide or show the in-match HUD (photo mode; the GX bridge moves the HUD draws off screen).
+      if (event->type == AURORA_SDL_EVENT && event->sdl.type == SDL_EVENT_KEY_DOWN && !event->sdl.key.repeat &&
+          event->sdl.key.scancode == SDL_SCANCODE_F9 && !overlay::isCapturingKey()) {
+        settings::Settings& st = settings::get();
+        st.hideHud = !st.hideHud;
+        settings::save();
+        overlay::notify(st.hideHud ? "HUD hidden (F9 shows it)" : "HUD shown");
+      }
       ++event;
     }
     if (exiting) break;

@@ -159,7 +159,7 @@ private:
   void indexedXf(const uint8_t* p);
   void endFrame();
 
-  // In-match HUD placement (hud = edges, hud_scale): every in-match 2D draw of a frame with
+  // In-match HUD placement (hud = edges, hud_scale, hidden HUD): every in-match 2D draw of a frame with
   // 3D is recorded with its byte range in m_out and its box in the game's NDC. At the end of the frame
   // the records are grouped (boxes that touch), each group gets an anchor, and projection blocks are
   // inserted into m_out around runs of draws that move: the moved projection before, the one in effect
@@ -187,6 +187,7 @@ private:
   std::string m_vpLog;                // MGTT_HUD_LOG: viewports of the frame
   std::vector<widescreen::ScreenPoint> m_points, m_pointsPrev;  // world-to-screen points (hle_widescreen)
   bool hudRecording() const;
+  static bool hudHidden() { return settings::get().hideHud; }
   bool ndcBox(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs, uint32_t vat, float& x0, float& x1,
               float& y0, float& y1) const;
   void commitHud();
@@ -1165,7 +1166,7 @@ void Bridge::putProj(float kx, float ky) {
 bool Bridge::hudRecording() const {
   if (!m_inMatch || m_menuMode || m_offscreen) return false;
   static const bool log = getenv("MGTT_HUD_LOG") != nullptr;
-  if (log) return true;
+  if (log || hudHidden()) return true;
   const settings::Settings& st = settings::get();
   if (st.hud == settings::Hud2D::Stretched) return false;
   return (st.widescreen && st.hud == settings::Hud2D::Edges) || st.hudScale != 100;
@@ -1389,10 +1390,11 @@ void Bridge::commitHud() {
     g.py = std::max(-1.0f, std::min(1.0f, cy / (dead + ramp)));
   }
   // A tall panel over the course (the pause menu, the scorecard) makes the frame a menu: everything
-  // stays where the game puts it.
+  // stays where the game puts it, also with the hidden HUD (the menu must stay usable).
   bool menu = false;
   for (auto& [id, g] : groups)
     if (!g.screen && g.y1 - g.y0 >= bigH && g.x0 > -1.5f && g.x1 < 1.5f) menu = true;
+  const bool hidden = hudHidden() && !menu;
   const bool edges = st.widescreen && st.hud == settings::Hud2D::Edges;
   const float h = st.hud == settings::Hud2D::Stretched ? 1.0f : st.hudScale / 100.0f;
   // The projection terms for record i: x' = ax * x + bx, y' = ay * y + by on the game's NDC (before the
@@ -1402,6 +1404,10 @@ void Bridge::commitHud() {
     const Group& g = groups[find(i)];
     ax = r.kx, bx = 0, ay = r.ky, by = 0;
     if (!r.after3d || g.before3d || r.veto || g.screen || menu) return false;
+    if (hidden) {  // photo mode: the HUD goes far off the right side of the screen (clipped)
+      bx = 8.0f;
+      return true;
+    }
     if (g.hold || g.world || g.big) return false;
     // Scale about the group's pivot in game NDC, then move toward the screen edge:
     // X = k * (h * x + px * (1 - h)) + shift * (1 - k).

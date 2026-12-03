@@ -339,6 +339,9 @@ bool drawDisplay(settings::Settings& st) {
       ImGui::SetTooltip("Shrinks the in-match HUD panels toward their corners. Not with the stretched HUD.");
   }
   ImGui::EndDisabled();
+  if (ImGui::Checkbox("Hide the HUD (photo mode, F9)", &st.hideHud)) changed = true;
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("No in-match HUD, for screenshots (F12). F9 toggles it during play.");
   ImGui::BeginDisabled(!st.widescreen);
   if (ImGui::Checkbox("Widen the game's view (no pop-in at the sides)", &st.wideCamera)) changed = true;
   if (ImGui::IsItemHovered())
