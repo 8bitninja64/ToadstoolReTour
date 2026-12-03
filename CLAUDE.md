@@ -102,6 +102,11 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   Test hooks: MGTT_POST_AT=<s> (neutral post + bilinear until s: A/B of one held frame under the menu),
   MGTT_MENU_AT=<s>, MGTT_MENU_SCROLL=<0..1>, AURORA_MAX_TEXTURE_DIM=<px>. Patches touching the same file must
   keep 3 lines of distance or build.ps1's reverse --check of the earlier one fails.
+- Wide camera (wide_camera, game_options.cpp wideCamera): main camera struct 0x8026C7C0 (+0x2C fovY, +0x38 aspect
+  1.218, +0xCC proj, +0x110 cull data: +4 p00, +0xC p11, +0x1C centre x, +0x24 half width; current camera ptr
+  [0x802D7E64]). CameraApply 800179F0, cull data 8001EA5C, sphere test 8001ECC0, world-to-screen 8001EBAC. In a
+  match the retrace hook writes aspect*A/(4/3); projScale skips perspectives whose p11/p00 is that value; the
+  8001EBAC post-hook (hooks.txt) maps x back to 4:3 space for the centered HUD. MGTT_WIDE_CAMERA=0, MGTT_WIDE_POINT=0.
 - Texture preloading (BP 0x60-0x63) is modelled in the bridge (TMEM copy; MGTT_GX_PRELOADLOG=1, MGTT_GX_NOPRELOAD=1).
 - Scripted test runs: tools/dev/scripted_run.ps1 (isolated APPDATA + working dir, side by side) and
   tools/dev/contact_sheet.py. Host features (F1 menu, Tab fast-forward) with real keys and window captures:

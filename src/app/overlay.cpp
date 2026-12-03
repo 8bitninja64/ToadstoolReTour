@@ -323,6 +323,10 @@ bool drawDisplay(settings::Settings& st) {
     st.hud = hud ? settings::Hud2D::Stretched : settings::Hud2D::Centered;
     changed = true;
   }
+  if (ImGui::Checkbox("Widen the game's view (no pop-in at the sides)", &st.wideCamera)) changed = true;
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("The game's own camera covers the whole wide screen, so trees and objects at the\n"
+                      "sides are drawn instead of appearing late. Off = the original 4:3 culling.");
   ImGui::EndDisabled();
 
   subHeader("Image quality");

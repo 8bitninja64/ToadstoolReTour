@@ -29,15 +29,14 @@ Rules for every feature (from the recomp-master graphics module and the project'
 | In-app updater (GitHub releases of 8bitninja64/ToadstoolReTour) | update_check.cpp | needs a first release |
 | Bridge projection refactor: one scale rule (projScale) and emitter (putProj), XF viewport latch with an offscreen flag | gx_bridge.cpp | in-process old-vs-new check: ~18.6M XF writes per run, 0 byte mismatches (hud centered/stretched, stretch_menus off) |
 | Shadows correct with the centered HUD: render-to-texture passes (viewport < 600 px) keep the game's projection | gx_bridge.cpp projScale (MGTT_WS_FIXES=0 = old) | window captures: club-shaft shadow continuous in 3 centered runs, as with hud=stretched and widescreen=off |
+| Widescreen edge culling ("Widen the game's view", wide_camera, default on): the main camera's aspect (0x8026C7F8) is written wide each retrace in a match, so the game's own cull, cull data and world-to-screen use the wide view; the bridge does not narrow that projection again (p11/p00 test). For the 4:3-centered HUD a post-hook on the world-to-screen function 0x8001EBAC gives its x back in 4:3 space (hooks.txt change: the game module is recompiled once) | game_options.cpp wideCamera, gx_bridge projScale, hle_widescreen WideScreenPoint (MGTT_WIDE_CAMERA=0, MGTT_WIDE_POINT=0) | in-process check: wide p00 = old bridge p00 within 9e-8 over ~180k projections, no other in-match perspective; same tee frame ON/OFF identical except wind/animation; cull p00 1.98211 -> 1.48664 (x0.75); about 78 more draws per frame at the tee; aim-rotation captures: tee markers and flowers in the outer 1/8 strips ON, missing OFF; camera-cut retraces equal ON/OFF (1688/1690, 1777/1779, 1836, 2039/2040); front end keeps 1.218; PIN label x with the hook = OFF exactly (raw x 273.94 -> 258.59, label 277.5 px both); 60 fps, 0-1 frame over 20 ms |
 
 ## Next (small, high value)
 
 1. **HUD at the screen edges in widescreen.** The community 16:9 code moves the HUD to the corners. In the bridge
    this is a third HUD mode: 2D draws left of centre anchor left, right of centre anchor right (per draw, using
    the vertex x range), so nothing is stretched.
-2. **Widescreen edge culling.** The Dolphin wiki notes "minor clipping" at the 16:9 edges that needs an extra
-   code. Check trees/objects popping in at the sides of the wide frame on each course, then widen the game's
-   view-frustum cull in CLV (the bridge already knows when CLV is loaded).
+2. **Widescreen edge culling**: done (see above). Not yet checked: other courses, replays, 21:9 windows.
 3. **Discord Rich Presence** (opt-in): course, mode and hole from RAM (ball/hole state addresses from the cheat
    map). The Discord SDK is a separate download; ship it only behind an option.
 4. **Quick restart hole / mulligan** as an F1 action in Practice and Stroke Play only (score rules stay intact

@@ -128,6 +128,7 @@ private:
   float m_projKx = 1.0f, m_projKy = 1.0f;  // scale emitted with the current projection
   void updateOffscreen();
   void projScale(uint32_t type, float& kx, float& ky) const;
+  bool isWideCamera() const;
   void putProj(float kx, float ky);
   void cp(uint8_t reg, uint32_t v, const uint8_t* raw);
   void draw(const uint8_t* p, uint32_t size);
@@ -1002,6 +1003,14 @@ bool Bridge::isFullScreen2d(const uint8_t* p, uint32_t count, const gxfifo::Attr
 // the user prefers. In the front-end menus (stretch_menus) the whole 4:3 frame is stretched to the
 // window instead and zoomed vertically over the margins the menu art leaves for TV overscan; 2D
 // and 3D stay aligned (team select draws 3D players inside 2D frames).
+// The current perspective projection was built from the wide camera aspect (p00 at 0x1020, p11 at 0x1022).
+bool Bridge::isWideCamera() const {
+  float p00, p11;
+  memcpy(&p00, &m_proj[0], 4);
+  memcpy(&p11, &m_proj[2], 4);
+  return widescreen::isWideCameraProjection(p00, p11);
+}
+
 void Bridge::projScale(uint32_t type, float& kx, float& ky) const {
   kx = ky = 1.0f;
   const settings::Settings& st = settings::get();
@@ -1015,6 +1024,9 @@ void Bridge::projScale(uint32_t type, float& kx, float& ky) const {
     return;
   }
   if (type == 1 && st.hud == settings::Hud2D::Stretched) return;
+  // Wide camera (game_options.cpp): the game built this perspective at the window's aspect already
+  // (p11/p00 = the aspect we wrote into its camera), so narrowing it again would shrink the image.
+  if (type == 0 && isWideCamera()) return;
   kx = (4.0f / 3.0f) / settings::g_displayAspect.load();
 }
 

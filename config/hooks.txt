@@ -72,3 +72,5 @@ CARDSetStatusAsync
 ?MemFree = OverlayFree
 ?MemFree2 = OverlayFree
 !THPVideoDecode = ThpDecodeResult
+# Widescreen (src/runtime/hle_widescreen.cpp): world-to-screen points back in 4:3 space for the centered HUD (wide camera)
+!0x8001EBAC = WideScreenPoint
