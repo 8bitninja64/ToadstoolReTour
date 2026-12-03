@@ -125,6 +125,7 @@ private:
   uint32_t m_vp[6] = {};     // XF 0x101A-0x101F as the game wrote them (scale x/y/z, offset x/y/z)
   bool m_offscreen = false;  // in a match with a viewport narrower than the screen (render to texture)
   bool m_inMatch = false;    // widescreen::inMatch(), latched per frame in endFrame
+  float m_projKx = 1.0f, m_projKy = 1.0f;  // scale emitted with the current projection
   void updateOffscreen();
   void projScale(uint32_t type, float& kx, float& ky) const;
   void putProj(float kx, float ky);
@@ -870,7 +871,7 @@ void Bridge::draw(const uint8_t* p, uint32_t size) {
     }
   }
   const settings::Settings& st = settings::get();
-  bool stretch = st.widescreen && !m_menuMode && st.hud != settings::Hud2D::Stretched && m_projType == 1 &&
+  bool stretch = st.widescreen && !m_menuMode && !m_offscreen && st.hud != settings::Hud2D::Stretched && m_projType == 1 &&
                  isFullScreen2d(p, count, attrs, vat);
   if (m_projType == 0) m_frameHas3d = true;
   static const bool forceDirty = getenv("MGTT_GX_FORCEDIRTY") != nullptr;  // experiment
@@ -1005,6 +1006,10 @@ void Bridge::projScale(uint32_t type, float& kx, float& ky) const {
   kx = ky = 1.0f;
   const settings::Settings& st = settings::get();
   if (!st.widescreen) return;
+  // Render-to-texture passes (shadow silhouettes into a square) keep the game's own projection:
+  // narrowing them squashed the shadows with a centered HUD. MGTT_WS_FIXES=0 = old (A/B tests).
+  static const bool wsFixes = !getenv("MGTT_WS_FIXES") || atoi(getenv("MGTT_WS_FIXES")) != 0;
+  if (m_offscreen && wsFixes) return;
   if (m_menuMode) {
     ky = kMenuZoom;
     return;
@@ -1016,6 +1021,7 @@ void Bridge::projScale(uint32_t type, float& kx, float& ky) const {
 // Emits the whole projection block (Aurora only accepts all 7 registers) with the horizontal terms
 // scaled by kx and the vertical ones by ky (1 = the game's own bits).
 void Bridge::putProj(float kx, float ky) {
+  m_projKx = kx, m_projKy = ky;
   put8(0x10);
   put32(0x00061020);
   for (int i = 0; i < 7; i++) {
@@ -1093,12 +1099,24 @@ void Bridge::xf(const uint8_t* p, uint32_t size) {
     else if (addr >= 0x101A && addr <= 0x101F) m_vp[addr - 0x101A] = val, touchesVp = true;
     else if (addr == 0x1018) m_mtxIdxA = val;
   }
+  bool wasOffscreen = m_offscreen;
   if (touchesVp) updateOffscreen();
   bool touchesProj = first <= 0x1026 && first + count > 0x1020;
   if (touchesProj && first + count > 0x1026 && 5 + 4 * (0x1026 - first) + 4 <= size)
     m_projType = be32(p + 5 + 4 * (0x1026 - first));
   float kx = 1.0f, ky = 1.0f;
-  if (touchesProj) projScale(m_projType, kx, ky);
+  if (!touchesProj) {
+    putRaw(p, size);
+    // The viewport moved into or out of an offscreen pass after the projection was set: re-emit
+    // the projection with the scale the new state wants.
+    if (m_offscreen != wasOffscreen) {
+      projScale(m_projType, kx, ky);
+      if (kx != m_projKx || ky != m_projKy) putProj(kx, ky);
+    }
+    return;
+  }
+  projScale(m_projType, kx, ky);
+  m_projKx = kx, m_projKy = ky;
   if (kx == 1.0f && ky == 1.0f) {
     putRaw(p, size);
     return;
