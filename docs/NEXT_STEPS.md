@@ -5,8 +5,8 @@
    profile: Bridge::draw 3.8%, wgpWrite 3.2%, MusyX salBuildCommandList 1.8% (guest), XXH3 1.6% (texture
    versions / snapshot checks; Aurora's xxHash could use the AVX2 dispatcher).
 2. Full-play testing: all 1P modes and 7 courses reached their first holes (2026-12-02). Multiplayer runs
-   (3-player Stroke Play; MGTT_INPUT "@2" for other ports). Lessons and a full 18-hole round pass. Left: unlock/save progression
-   across sessions,
+   (3-player Stroke Play; MGTT_INPUT "@2" for other ports). Lessons and a full 18-hole round pass. Saves reload across sessions. Left: earning unlocks
+   without the poke (long play),
    rumble; GBA link is not supported.
 3. Linux: packaged release + first-start compile verified under WSLg (lavapipe). Left: Steam Deck hardware
    test, a real-GPU Linux run, tools/verify_distros.ps1 across distributions.

@@ -77,3 +77,6 @@ Open: overlays (blocker), unidentified GX library, Linux build not tried for thi
 - Linux packaged release: tools/verify_linux.ps1 PASS under WSLg/lavapipe (first-start Zig compile 142 s).
 - Speed (2026-12-03): one-pass Bridge::draw (7.7% -> 3.4%), FIFO gather memcpy + per-block breakpoint check
   + byte queue (wgpWrite 4.4% -> 3.2%); main thread idle 56% -> ~61% of gameplay time.
+- Saves across sessions: the 18-hole run autosaved at the end of the tournament (GCI rewritten); a new session
+  with that card shows the new Star Tournament records category in Options > Records (the run had the unlock
+  poke on, so this checks save/load of progress, not the unlock conditions themselves).
