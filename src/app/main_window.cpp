@@ -152,7 +152,7 @@ static void pollPads() {
       }
     SDL_free(ids);
   }
-  if (back && !backWas) overlay::toggle();
+  if (back && !backWas && !overlay::isCapturingKey()) overlay::toggle();
   backWas = back;
   g_padFastForward = rstick;
   overlay::padInput(buttons, sx, sy);

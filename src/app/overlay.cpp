@@ -144,19 +144,76 @@ void bindingRow(int id, const char* label, s32 scancode) {
   ImGui::PopID();
 }
 
-// The gamepad table: each GameCube button and what to press for it on the pad (in its own style).
-void padRow(const char* gc, PADButton b, int native = -1) {
+// Gamepad button capture (remapping): 0 none, 1 waiting until the pad is released, 2 waiting for a
+// press, 3 the press was mapped (wait until it is released, so it does not also act in the menu).
+int g_padCapture = 0;
+PADButton g_padCaptureButton = PAD_BUTTON_A;
+double g_padCaptureStart = 0;
+
+void pollPadCapture() {
+  if (!g_padCapture) return;
+  const u32 port = (u32)glyphs::activePort();
+  const s32 native = PADGetNativeButtonPressed(port);
+  if (g_padCapture == 3) {
+    if (native < 0) g_padCapture = 0;
+    return;
+  }
+  // Esc or 5 s without a press cancels; Back opens the menu and is never mapped.
+  if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::GetTime() - g_padCaptureStart > 5.0 ||
+      native == SDL_GAMEPAD_BUTTON_BACK) {
+    g_padCapture = native >= 0 ? 3 : 0;
+    return;
+  }
+  if (g_padCapture == 1) {
+    if (native < 0) g_padCapture = 2;
+    return;
+  }
+  if (native < 0) return;
+  u32 n = 0;
+  PADButtonMapping* m = PADGetButtonMappings(port, &n);
+  if (!m) {
+    g_padCapture = 0;
+    return;
+  }
+  u32 old = PAD_NATIVE_BUTTON_INVALID;
+  for (u32 i = 0; i < n; i++)
+    if (m[i].padButton == g_padCaptureButton) old = m[i].nativeButton;
+  // The button another GC button used gets this one's old button (a swap, so nothing is lost).
+  for (u32 i = 0; i < n; i++)
+    if (m[i].nativeButton == (u32)native && m[i].padButton != g_padCaptureButton)
+      PADSetButtonMapping(port, PADButtonMapping{old, m[i].padButton});
+  PADSetButtonMapping(port, PADButtonMapping{(u32)native, g_padCaptureButton});
+  PADSerializeMappings();
+  g_padCapture = 3;
+}
+
+// The gamepad table: each GameCube button and what to press for it on the pad (in its own style);
+// remappable rows get a Change button.
+void padRow(const char* gc, PADButton b, int native = -1, bool remap = false) {
   ImGui::TableNextRow();
   ImGui::TableSetColumnIndex(0);
   ImGui::TextUnformatted(gc);
   ImGui::TableSetColumnIndex(1);
-  if (native >= 0) glyphs::drawNative(native);
+  if (g_padCapture && g_padCapture < 3 && remap && g_padCaptureButton == b)
+    ImGui::TextColored(ImVec4(1, 0.8f, 0.2f, 1), "press a button (Esc cancels)");
+  else if (native >= 0) glyphs::drawNative(native);
   else glyphs::drawPad(b);
+  ImGui::TableSetColumnIndex(2);
+  if (remap && glyphs::hasPad() && glyphs::padStyle() != glyphs::Style::GameCube) {
+    ImGui::PushID(1000 + (int)b);
+    if (ImGui::SmallButton("Change")) {
+      g_padCapture = 1;
+      g_padCaptureButton = b;
+      g_padCaptureStart = ImGui::GetTime();
+    }
+    ImGui::PopID();
+  }
 }
 
 bool drawControls(settings::Settings& st) {
   bool changed = false;
   pollCapture();
+  pollPadCapture();
   u32 pads = PADCount();
   if (pads == 0) ImGui::TextDisabled("No gamepad connected (GameCube adapters and SDL gamepads are supported).");
   for (u32 i = 0; i < pads; i++) ImGui::Text("Gamepad %u: %s", i + 1, PADGetNameForControllerIndex(i));
@@ -174,18 +231,19 @@ bool drawControls(settings::Settings& st) {
   }
   ImGui::Spacing();
   ImGui::TextUnformatted("Gamepad (player 1):");
-  if (ImGui::BeginTable("padbuttons", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+  if (ImGui::BeginTable("padbuttons", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
     ImGui::TableSetupColumn("GameCube button", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 8);
-    ImGui::TableSetupColumn("Press");
+    ImGui::TableSetupColumn("Press", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 11);
+    ImGui::TableSetupColumn("");
     ImGui::TableHeadersRow();
-    padRow("A", PAD_BUTTON_A);
-    padRow("B", PAD_BUTTON_B);
-    padRow("X", PAD_BUTTON_X);
-    padRow("Y", PAD_BUTTON_Y);
-    padRow("Z", PAD_TRIGGER_Z);
+    padRow("A", PAD_BUTTON_A, -1, true);
+    padRow("B", PAD_BUTTON_B, -1, true);
+    padRow("X", PAD_BUTTON_X, -1, true);
+    padRow("Y", PAD_BUTTON_Y, -1, true);
+    padRow("Z", PAD_TRIGGER_Z, -1, true);
     padRow("L", PAD_TRIGGER_L);
     padRow("R", PAD_TRIGGER_R);
-    padRow("Start", PAD_BUTTON_START);
+    padRow("Start", PAD_BUTTON_START, -1, true);
     if (glyphs::padStyle() != glyphs::Style::GameCube) padRow("Open this menu", PAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK);
     padRow("Fast-forward", PAD_BUTTON_START, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
     ImGui::EndTable();
@@ -195,7 +253,11 @@ bool drawControls(settings::Settings& st) {
     ImGui::TextWrapped("Buttons keep the GameCube pad's positions: B is the X button, X is the B button.");
     ImGui::PopStyleColor();
   }
-  ImGui::TextDisabled("Z + Start also opens this menu.");
+  ImGui::TextDisabled("Z + Start also opens this menu. L and R are the analog triggers.");
+  if (glyphs::hasPad() && ImGui::Button("Reset gamepad to defaults")) {
+    PADRestoreDefaultMapping((u32)glyphs::activePort());
+    PADSerializeMappings();
+  }
   ImGui::Separator();
   ImGui::TextUnformatted("Keyboard (player 1):");
   u32 nb = 0, na = 0;
@@ -843,6 +905,10 @@ void padInput(const unsigned short buttons[4], const signed char stickX[4], cons
   last = held;
   const unsigned short combo = PAD_TRIGGER_Z | PAD_BUTTON_START;
   if (g_holdInput && !held) g_holdInput = false;
+  if (g_open && g_padCapture) {  // the Controls tab is mapping a gamepad button: the menu ignores the pads
+    g_padHeld = 0;
+    return;
+  }
   if ((held & combo) == combo && (pressed & combo)) {
     g_open = !g_open;
     g_focusTo = Focus::Sections;
@@ -857,7 +923,7 @@ void padInput(const unsigned short buttons[4], const signed char stickX[4], cons
 
 bool isOpen() { return g_open; }
 bool ownsPads() { return g_open || g_holdInput; }
-bool isCapturingKey() { return g_open && g_capture >= 0; }
+bool isCapturingKey() { return g_open && (g_capture >= 0 || g_padCapture); }
 bool wantsEscape() { return g_open && (g_capture >= 0 || g_popupWasOpen); }
 void toggle() {
   g_open = !g_open;

@@ -31,6 +31,7 @@ void draw(PADButton b);
 void drawPad(PADButton b);                // in padStyle()
 void drawNative(int sdlButton);           // an SDL gamepad button in padStyle() (BACK opens the menu)
 void drawKey(const char* text);           // a key cap with this text
+bool hasPad();                            // a gamepad is known (its mapping can be changed)
 int activePort();                         // the port of the pad used last, 0 when unknown
 
 }  // namespace glyphs

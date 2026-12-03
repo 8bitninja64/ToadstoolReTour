@@ -281,6 +281,8 @@ const char* styleName(Style s) {
   return "?";
 }
 
+bool hasPad() { return lastGamepad() != nullptr; }
+
 int activePort() {
   SDL_Gamepad* gp = lastGamepad();
   const int port = gp ? SDL_GetGamepadPlayerIndex(gp) : -1;
