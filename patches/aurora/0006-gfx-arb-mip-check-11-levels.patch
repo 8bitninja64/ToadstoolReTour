@@ -1,0 +1,19 @@
+diff --git a/lib/gfx/texture_convert.cpp b/lib/gfx/texture_convert.cpp
+index b2f791b..ceea987 100644
+--- a/lib/gfx/texture_convert.cpp
++++ b/lib/gfx/texture_convert.cpp
+@@ -82,9 +82,11 @@ bool arb_mip_check(uint32_t width, uint32_t height, uint32_t mips, ArrayRef<uint
+     return false;
+   }
+ 
+-  std::array<const uint8_t*, 10> levels{};
+-  std::array<uint32_t, 10> widths{};
+-  std::array<uint32_t, 10> heights{};
++  // GX textures have up to 11 levels (1024x1024 down to 1x1); 10 entries overflowed the stack in release
++  // builds (CHECK is not enforced there) and corrupted the caller's converted buffer.
++  std::array<const uint8_t*, 16> levels{};
++  std::array<uint32_t, 16> widths{};
++  std::array<uint32_t, 16> heights{};
+   CHECK(mips <= levels.size(), "arb_mip_check: unsupported mip count {}", mips);
+ 
+   size_t offset = 0;

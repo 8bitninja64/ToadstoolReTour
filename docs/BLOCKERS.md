@@ -14,8 +14,8 @@
 - Only 2 of ~150 GX functions matched signatures (GCC game, GX linked from a different SDK build?).
   Not blocking yet (the FIFO-level bridge does not need GX names), but hooks such as widescreen will.
 
-## B3 — Aurora texture size warning (open, low)
-- Once per run, at the first gameplay frames: `new_static_texture_2d[GX Static Texture]: texture used 5592404
-  bytes, but given <huge, different every run> bytes` (5592404 = 1024x1024 RGBA8 with mips). The size looks
-  like a pointer, so some path passes a bad ArrayRef length; the upload itself uses the computed size.
-  Not yet traced (gx/texture.cpp line ~645 path).
+## B3 — Aurora texture size warning (RESOLVED 2026-12-03, patches/aurora/0006)
+- `new_static_texture_2d[GX Static Texture]: texture used 5592404 bytes, but given <pointer-like> bytes` once
+  per run: a 1024x1024 CMPR texture with 11 mip levels. Aurora's arb_mip_check kept 10-entry arrays; in
+  release builds its CHECK is not enforced, so level 11 was written past the stack arrays, into the caller's
+  converted buffer length (memory corruption). Arrays sized for GX's 11 levels: the warning is gone.

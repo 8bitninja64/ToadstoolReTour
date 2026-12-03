@@ -82,8 +82,8 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
 - ARAM DMA starts on the count's low-half write (direction bit in the high half).
 - CARD: disc game/maker codes; sync wrappers on the host (CARDRead/Create/Delete/Format); non-zero serial
   (the game marks serial 0 as a failed card at cold boot).
-- Aurora patches 0002-0005: texcoord without texgen, bigger frame buffers, missing texcoord attribute,
-  line clipping before expansion. Cull-all draws dropped in the bridge.
+- Aurora patches 0002-0006: texcoord without texgen, bigger frame buffers, missing texcoord attribute,
+  line clipping before expansion, arb_mip_check stack overflow on 11-level (1024px) mip chains. Cull-all draws dropped in the bridge.
 - Speed: host memset/memcpy/memmove; FIFO parse waits for whole commands; vertex-array snapshots persist
   across frames (full compare every 8 frames, samples otherwise; matrix arrays always full); vertex layouts
   cached per VAT (MGTT_FIFO_LAYOUT_CACHE=0); no parse mutex; pipelined handoff with one frame in flight
