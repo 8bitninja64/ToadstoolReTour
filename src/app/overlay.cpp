@@ -8,11 +8,14 @@
 #include <SDL3/SDL_scancode.h>
 #include <dolphin/pad.h>
 #include <imgui.h>
+#include <aurora/aurora.h>
+#include <aurora/gfx.h>
 
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace overlay {
 
@@ -25,15 +28,20 @@ struct ResolutionChoice {
   const char* label;
   float scale;
 };
+// scale > 0: N x 480 lines; 0: the window's size; -N: N x the window's size (supersampling, ssaa = N).
 constexpr ResolutionChoice kResolutions[] = {
-    {"Match window", 0.0f}, {"960p (2x)", 2.0f},  {"1440p (3x)", 3.0f},
-    {"1920p (4x)", 4.0f},   {"2160p (4.5x)", 4.5f}, {"2880p (6x)", 6.0f},
+    {"Match window", 0.0f},     {"Window x2 (supersampling)", -2.0f}, {"Window x3 (supersampling)", -3.0f},
+    {"Window x4 (supersampling)", -4.0f}, {"960p (2x)", 2.0f},         {"1440p (3x)", 3.0f},
+    {"1920p (4x)", 4.0f},       {"2160p (4.5x)", 4.5f},               {"2880p (6x)", 6.0f},
+    {"3840p (8x)", 8.0f},       {"4320p (9x)", 9.0f},
 };
+constexpr int kResolutionCount = (int)(sizeof(kResolutions) / sizeof(kResolutions[0]));
 
-int resolutionIndex(float scale) {
-  for (int i = 0; i < (int)(sizeof(kResolutions) / sizeof(kResolutions[0])); i++)
+int resolutionIndex(const settings::Settings& st) {
+  const float scale = st.resolutionScale > 0.0f ? st.resolutionScale : st.ssaa > 1 ? -(float)st.ssaa : 0.0f;
+  for (int i = 0; i < kResolutionCount; i++)
     if (std::fabs(kResolutions[i].scale - scale) < 0.01f) return i;
-  return 0;
+  return -1;  // a custom resolution_scale from settings.ini
 }
 
 void drawFps(float fps, unsigned long long frame) {
@@ -261,55 +269,144 @@ void feedNav() {
 unsigned short g_padPressed = 0;
 
 // --- sections ------------------------------------------------------------------------
+// A sub-header inside a section (Display: Widescreen / Image quality / Post-processing / Frame rate).
+void subHeader(const char* label) {
+  ImGui::Spacing();
+  ImGui::PushStyleColor(ImGuiCol_Text, kGold);
+  ImGui::SeparatorText(label);
+  ImGui::PopStyleColor();
+}
+
+// Marks the item before it as one that only changes when the game starts again.
+void nextStartNote() {
+  ImGui::SameLine();
+  ImGui::TextDisabled("(next start)");
+}
+
+void applyGraphics() {
+  if (g_actions.applyGraphics) g_actions.applyGraphics();
+}
+
+
 bool drawDisplay(settings::Settings& st) {
   bool changed = false;
-  {
-      bool fs = st.fullscreen;
-      if (ImGui::Checkbox("Fullscreen (Alt+Enter / F11)", &fs)) {
-        st.fullscreen = fs;
-        if (g_actions.setFullscreen) g_actions.setFullscreen(fs);
-        changed = true;
-      }
-      if (ImGui::Checkbox("Widescreen (Hor+)", &st.widescreen)) {
+  bool fs = st.fullscreen;
+  if (ImGui::Checkbox("Fullscreen (Alt+Enter / F11)", &fs)) {
+    st.fullscreen = fs;
+    if (g_actions.setFullscreen) g_actions.setFullscreen(fs);
+    changed = true;
+  }
+
+  subHeader("Widescreen");
+  if (ImGui::Checkbox("Widescreen (Hor+)", &st.widescreen)) {
+    if (g_actions.applyDisplay) g_actions.applyDisplay();
+    changed = true;
+  }
+  ImGui::BeginDisabled(!st.widescreen);
+  if (ImGui::Checkbox("Stretch menus to fill the screen", &st.stretchMenus)) changed = true;
+  int hud = st.hud == settings::Hud2D::Stretched ? 1 : 0;
+  if (ImGui::Combo("In-game HUD", &hud, "4:3 centered\0Stretched to fill\0")) {
+    st.hud = hud ? settings::Hud2D::Stretched : settings::Hud2D::Centered;
+    changed = true;
+  }
+  ImGui::EndDisabled();
+
+  subHeader("Image quality");
+  const uint32_t maxDim = aurora_get_max_texture_dimension();
+  int res = resolutionIndex(st);
+  char custom[48];
+  snprintf(custom, sizeof(custom), "%.0fp (%.2gx)", st.resolutionScale * 480.0f, st.resolutionScale);
+  if (ImGui::BeginCombo("Internal resolution", res >= 0 ? kResolutions[res].label : custom)) {
+    for (int i = 0; i < kResolutionCount; i++) {
+      // Fixed resolutions taller than the GPU's largest texture are not offered.
+      const float scale = kResolutions[i].scale;
+      if (scale > 0.0f && maxDim && scale * 480.0f > (float)maxDim) continue;
+      if (ImGui::Selectable(kResolutions[i].label, i == res)) {
+        st.resolutionScale = scale > 0.0f ? scale : 0.0f;
+        st.ssaa = scale < 0.0f ? (uint32_t)-scale : 1;
         if (g_actions.applyDisplay) g_actions.applyDisplay();
         changed = true;
       }
-      ImGui::BeginDisabled(!st.widescreen);
-      if (ImGui::Checkbox("Stretch menus to fill the screen", &st.stretchMenus)) changed = true;
-      int hud = st.hud == settings::Hud2D::Stretched ? 1 : 0;
-      if (ImGui::Combo("In-game HUD", &hud, "4:3 centered\0Stretched to fill\0")) {
-        st.hud = hud ? settings::Hud2D::Stretched : settings::Hud2D::Centered;
-        changed = true;
-      }
-      ImGui::EndDisabled();
-      int res = resolutionIndex(st.resolutionScale);
-      if (ImGui::BeginCombo("Internal resolution", kResolutions[res].label)) {
-        for (int i = 0; i < (int)(sizeof(kResolutions) / sizeof(kResolutions[0])); i++) {
-          if (ImGui::Selectable(kResolutions[i].label, i == res)) {
-            st.resolutionScale = kResolutions[i].scale;
-            if (g_actions.applyDisplay) g_actions.applyDisplay();
-            changed = true;
-          }
-        }
-        ImGui::EndCombo();
-      }
-      changed |= ImGui::Checkbox("Show FPS counter", &st.showFps);
-      ImGui::Separator();
-      ImGui::TextDisabled("Applied on the next start:");
-      int msaa = st.msaa == 8 ? 3 : st.msaa == 4 ? 2 : st.msaa == 2 ? 1 : 0;
-      if (ImGui::Combo("Anti-aliasing (MSAA)", &msaa, "Off\0" "2x\0" "4x\0" "8x\0")) {
-        st.msaa = 1u << msaa;
-        changed = true;
-      }
-      int aniso = (int)st.anisotropy;
-      if (ImGui::SliderInt("Anisotropic filtering", &aniso, 1, 16)) {
-        st.anisotropy = (uint32_t)aniso;
-        changed = true;
-      }
-      changed |= ImGui::Checkbox("VSync", &st.vsync);
-      changed |= ImGui::Checkbox("Load texture packs (Textures/GFTE01)", &st.texturePacks);
-      changed |= ImGui::Checkbox("Dump textures (for pack makers)", &st.dumpTextures);
+    }
+    ImGui::EndCombo();
   }
+  {
+    AuroraWindowSize ws = aurora_get_window_size();
+    ImGui::TextDisabled("Renders at %ux%u for a %ux%u window (GPU limit %u px)", ws.fb_width, ws.fb_height,
+                        ws.native_fb_width, ws.native_fb_height, maxDim);
+  }
+  int down = (int)st.downscale;
+  if (ImGui::Combo("Scaling filter", &down, "Auto\0Bilinear\0Area (best for supersampling)\0Bicubic\0")) {
+    st.downscale = (settings::Downscale)down;
+    changed = true;  // the resampler follows the setting every frame (main_window updateResampler)
+  }
+  int msaa = st.msaa == 8 ? 3 : st.msaa == 4 ? 2 : st.msaa == 2 ? 1 : 0;
+  if (ImGui::Combo("Anti-aliasing (MSAA)", &msaa, "Off\0" "2x\0" "4x\0" "8x\0")) {
+    st.msaa = 1u << msaa;
+    changed = true;
+  }
+  nextStartNote();
+  int aniso = (int)st.anisotropy;
+  if (ImGui::SliderInt("Anisotropic filtering", &aniso, 1, 16)) {
+    st.anisotropy = (uint32_t)aniso;
+    changed = true;
+  }
+  nextStartNote();
+  changed |= ImGui::Checkbox("Load texture packs (Textures/GFTE01)", &st.texturePacks);
+  nextStartNote();
+  changed |= ImGui::Checkbox("Dump textures (for pack makers)", &st.dumpTextures);
+  nextStartNote();
+
+  subHeader("Post-processing");
+  int aa = st.postAA == settings::PostAA::Fxaa ? 1 : 0;
+  if (ImGui::Combo("Post anti-aliasing", &aa, "Off\0FXAA\0")) {
+    st.postAA = aa ? settings::PostAA::Fxaa : settings::PostAA::Off;
+    applyGraphics();
+    changed = true;
+  }
+  if (ImGui::SliderInt("Sharpening", &st.sharpen, 0, 100, st.sharpen ? "%d%%" : "Off")) {
+    applyGraphics();
+    changed = true;
+  }
+  if (ImGui::SliderInt("Brightness", &st.brightness, -25, 25, "%+d%%")) {
+    applyGraphics();
+    changed = true;
+  }
+  if (ImGui::SliderInt("Contrast", &st.contrast, 50, 150, "%d%%")) {
+    applyGraphics();
+    changed = true;
+  }
+  if (ImGui::SliderInt("Gamma", &st.gamma, 50, 200, "%d%%")) {
+    applyGraphics();
+    changed = true;
+  }
+  if (ImGui::SliderInt("Saturation", &st.saturation, 0, 200, "%d%%")) {
+    applyGraphics();
+    changed = true;
+  }
+  if (ImGui::Button("Reset colour")) {
+    st.brightness = 0;
+    st.contrast = st.gamma = st.saturation = 100;
+    applyGraphics();
+    changed = true;
+  }
+  int cvd = (int)st.colorblind;
+  if (ImGui::Combo("Colour-blind filter", &cvd, "Off\0Protanopia (red)\0Deuteranopia (green)\0Tritanopia (blue)\0")) {
+    st.colorblind = (settings::Colorblind)cvd;
+    applyGraphics();
+    changed = true;
+  }
+  ImGui::BeginDisabled(st.colorblind == settings::Colorblind::Off);
+  if (ImGui::SliderInt("Filter strength", &st.colorblindStrength, 0, 100, "%d%%")) {
+    applyGraphics();
+    changed = true;
+  }
+  ImGui::EndDisabled();
+
+  subHeader("Frame rate");
+  changed |= ImGui::Checkbox("VSync", &st.vsync);
+  nextStartNote();
+  changed |= ImGui::Checkbox("Show FPS counter", &st.showFps);
   return changed;
 }
 
@@ -509,6 +606,8 @@ void drawSettings() {
   ImGui::SameLine();
   // Content.
   ImGui::BeginChild("##content", ImVec2(0, -footer), ImGuiChildFlags_AlwaysUseWindowPadding);
+  // MGTT_MENU_SCROLL=<fraction 0..1>: scrolls the section's options (screenshots of long sections).
+  if (static const char* scroll = getenv("MGTT_MENU_SCROLL"); scroll) ImGui::SetScrollY(ImGui::GetScrollMaxY() * (float)atof(scroll));
   ImGui::PushFont(g_fontTitle);
   ImGui::TextColored(kGold, "%s", kSectionNames[g_section]);
   ImGui::PopFont();

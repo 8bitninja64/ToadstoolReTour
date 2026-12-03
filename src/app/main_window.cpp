@@ -255,10 +255,66 @@ static void setFullscreen(bool on) {
   settings::save();
 }
 
+// The frame buffer scale: resolution_scale, or with "Match window" plus supersampling, N x the
+// window's height (re-evaluated when the window size changes; Aurora clamps to the GPU's limit).
+static float effectiveScale(const settings::Settings& st, uint32_t windowHeight) {
+  if (st.resolutionScale > 0.0f || st.ssaa <= 1 || windowHeight == 0) return st.resolutionScale;
+  return (float)(st.ssaa * windowHeight) / 480.0f;
+}
+
+static const auto g_appStart = std::chrono::steady_clock::now();  // test hooks (MGTT_POST_AT)
+
+// Post-processing and the resampler (live; the game image only, never the menu).
+static void applyGraphics() {
+  const settings::Settings& st = settings::get();
+  AuroraPostProcess pp{};
+  pp.aa = st.postAA == settings::PostAA::Fxaa ? AURORA_POST_AA_FXAA : AURORA_POST_AA_NONE;
+  pp.sharpness = st.sharpen / 100.0f;
+  pp.brightness = st.brightness / 100.0f;
+  pp.contrast = st.contrast / 100.0f;
+  pp.gamma = st.gamma / 100.0f;
+  pp.saturation = st.saturation / 100.0f;
+  pp.colorblind = (uint32_t)st.colorblind;  // same order as AuroraColorblind
+  pp.colorblindStrength = st.colorblindStrength / 100.0f;
+  // Test hook: MGTT_POST_AT=<s> keeps the image neutral until s seconds after start (A/B captures of
+  // one held frame under the menu; main loop re-applies at that time).
+  static const char* postAt = getenv("MGTT_POST_AT");
+  if (postAt && std::chrono::steady_clock::now() - g_appStart < std::chrono::seconds(atoi(postAt))) pp = AuroraPostProcess{0, 0, 0, 1, 1, 1, 0, 1};
+  aurora_set_post_process(&pp);
+  LOG_INFO("post-processing: aa %u, sharpen %.2f, brightness %.2f, contrast %.2f, gamma %.2f, saturation %.2f, colour-blind %u (%.2f)",
+           pp.aa, pp.sharpness, pp.brightness, pp.contrast, pp.gamma, pp.saturation, pp.colorblind, pp.colorblindStrength);
+}
+
+// Auto picks the resampler from the render target vs the window: area to scale down (supersampling
+// otherwise only reads 2x2 texels of each footprint), bicubic to scale up, a plain copy at 1:1.
+static void updateResampler(const AuroraWindowSize& ws) {
+  const settings::Settings& st = settings::get();
+  AuroraSampler want = SAMPLER_BILINEAR;
+  switch (st.downscale) {
+  case settings::Downscale::Bilinear: want = SAMPLER_BILINEAR; break;
+  case settings::Downscale::Area: want = SAMPLER_AREA; break;
+  case settings::Downscale::Bicubic: want = SAMPLER_BICUBIC; break;
+  case settings::Downscale::Auto:
+    if (ws.fb_height > ws.native_fb_height || ws.fb_width > ws.native_fb_width) want = SAMPLER_AREA;
+    else if (ws.fb_height < ws.native_fb_height && ws.fb_width < ws.native_fb_width) want = SAMPLER_BICUBIC;
+    break;
+  }
+  static const char* postAt = getenv("MGTT_POST_AT");  // test hook: the plain bilinear copy until then
+  if (postAt && std::chrono::steady_clock::now() - g_appStart < std::chrono::seconds(atoi(postAt))) want = SAMPLER_BILINEAR;
+  static int last = -1;
+  if ((int)want != last) {
+    last = (int)want;
+    aurora_set_resampler(want);
+    LOG_INFO("present resampler: %s", want == SAMPLER_AREA ? "area" : want == SAMPLER_BICUBIC ? "bicubic" : "bilinear");
+  }
+}
+
 static void applyDisplay() {
   const settings::Settings& st = settings::get();
   AuroraSetViewportPolicy(st.widescreen ? AURORA_VIEWPORT_STRETCH : AURORA_VIEWPORT_FIT);
-  VISetFrameBufferScale(st.resolutionScale);  // 0 = window size, N = N x 480 lines
+  // 0 = window size, N = N x 480 lines
+  VISetFrameBufferScale(effectiveScale(st, aurora_get_window_size().native_fb_height));
+  applyGraphics();
 }
 
 static size_t processMemory() {
@@ -312,6 +368,17 @@ static void updateAspect() {
   float aspect = 4.0f / 3.0f;
   if (settings::get().widescreen && ws.fb_width && ws.fb_height) aspect = (float)ws.fb_width / (float)ws.fb_height;
   settings::g_displayAspect.store(aspect);
+  // Supersampling follows the window's size.
+  static uint32_t lastNativeH = 0;
+  if (ws.native_fb_height != lastNativeH) {
+    lastNativeH = ws.native_fb_height;
+    const settings::Settings& st = settings::get();
+    if (st.resolutionScale <= 0.0f && st.ssaa > 1) {
+      VISetFrameBufferScale(effectiveScale(st, ws.native_fb_height));
+      ws = aurora_get_window_size();
+    }
+  }
+  updateResampler(ws);
   static uint32_t lastW = 0, lastH = 0;
   if (ws.fb_width != lastW || ws.fb_height != lastH) {
     lastW = ws.fb_width;
@@ -598,7 +665,7 @@ int main(int argc, char** argv) {
     auto group = aurora::texture::load_replacement_directory(packDir);
     (void)group;
   }
-  overlay::init({setFullscreen, applyDisplay, setVolume, requestQuit, restartGame, chooseDisc});
+  overlay::init({setFullscreen, applyDisplay, applyGraphics, setVolume, requestQuit, restartGame, chooseDisc});
   if (st.updateCheck && !getenv("MGTT_NO_UPDATE_CHECK")) update::checkStart();
   if (getenv("MGTT_TOPMOST")) SDL_SetWindowAlwaysOnTop(aurora_get_window(), true);  // for screenshots
   // Aurora's GX state defaults; the game's own GXInit stream then sets everything it uses.
@@ -656,6 +723,13 @@ int main(int argc, char** argv) {
       if (!restarted && update::installStatus().state == update::Install::Done) {
         restarted = true;
         restartGame();
+      }
+    }
+    if (const char* at = getenv("MGTT_POST_AT")) {  // test hook (applyGraphics)
+      static bool applied = false;
+      if (!applied && std::chrono::steady_clock::now() - g_appStart >= std::chrono::seconds(atoi(at))) {
+        applied = true;
+        applyGraphics();
       }
     }
     if (const char* at = getenv("MGTT_MENU_AT")) {  // test hook: open the menu after N seconds

@@ -20,6 +20,35 @@ const std::string& path() { return g_path; }
 
 static bool parseBool(const std::string& v) { return v == "1" || v == "true" || v == "on" || v == "yes"; }
 
+static Downscale parseDownscale(const std::string& v) {
+  if (v == "bilinear") return Downscale::Bilinear;
+  if (v == "area") return Downscale::Area;
+  if (v == "bicubic") return Downscale::Bicubic;
+  return Downscale::Auto;
+}
+static Colorblind parseColorblind(const std::string& v) {
+  if (v == "protan" || v == "protanopia") return Colorblind::Protan;
+  if (v == "deutan" || v == "deuteranopia") return Colorblind::Deutan;
+  if (v == "tritan" || v == "tritanopia") return Colorblind::Tritan;
+  return Colorblind::Off;
+}
+const char* downscaleName(Downscale d) {
+  switch (d) {
+  case Downscale::Bilinear: return "bilinear";
+  case Downscale::Area: return "area";
+  case Downscale::Bicubic: return "bicubic";
+  default: return "auto";
+  }
+}
+const char* colorblindName(Colorblind c) {
+  switch (c) {
+  case Colorblind::Protan: return "protan";
+  case Colorblind::Deutan: return "deutan";
+  case Colorblind::Tritan: return "tritan";
+  default: return "off";
+  }
+}
+
 static void applySetting(const std::string& key, const std::string& v) {
   Settings& s = g_settings;
   if (key == "disc") s.disc = v;
@@ -33,6 +62,16 @@ static void applySetting(const std::string& key, const std::string& v) {
   else if (key == "anisotropy") s.anisotropy = (uint32_t)atoi(v.c_str());
   else if (key == "backend") s.backend = v;
   else if (key == "resolution_scale") s.resolutionScale = (float)atof(v.c_str());
+  else if (key == "ssaa") s.ssaa = (uint32_t)atoi(v.c_str());
+  else if (key == "downscale_filter") s.downscale = parseDownscale(v);
+  else if (key == "post_aa") s.postAA = v == "fxaa" ? PostAA::Fxaa : PostAA::Off;
+  else if (key == "sharpen") s.sharpen = atoi(v.c_str());
+  else if (key == "brightness") s.brightness = atoi(v.c_str());
+  else if (key == "contrast") s.contrast = atoi(v.c_str());
+  else if (key == "gamma") s.gamma = atoi(v.c_str());
+  else if (key == "saturation") s.saturation = atoi(v.c_str());
+  else if (key == "colorblind") s.colorblind = parseColorblind(v);
+  else if (key == "colorblind_strength") s.colorblindStrength = atoi(v.c_str());
   else if (key == "show_fps") s.showFps = parseBool(v);
   else if (key == "skip_logos") s.skipLogos = parseBool(v);
   else if (key == "cheats") {}  // older builds (Blitz cheat menu)
@@ -55,7 +94,17 @@ static void sanitize() {
   if (s.anisotropy < 1) s.anisotropy = 1;
   if (s.anisotropy > 16) s.anisotropy = 16;
   if (s.resolutionScale < 0.0f) s.resolutionScale = 0.0f;
-  if (s.resolutionScale > 8.0f) s.resolutionScale = 8.0f;
+  // Up to 16x (7680 lines); the renderer also clamps to the GPU's largest texture.
+  if (s.resolutionScale > 16.0f) s.resolutionScale = 16.0f;
+  if (s.ssaa < 1) s.ssaa = 1;
+  if (s.ssaa > 4) s.ssaa = 4;
+  auto clampi = [](int& v, int lo, int hi) { v = v < lo ? lo : v > hi ? hi : v; };
+  clampi(s.sharpen, 0, 100);
+  clampi(s.brightness, -25, 25);
+  clampi(s.contrast, 50, 150);
+  clampi(s.gamma, 50, 200);
+  clampi(s.saturation, 0, 200);
+  clampi(s.colorblindStrength, 0, 100);
   if (s.fastForward < 2) s.fastForward = 2;
   if (s.fastForward > 8) s.fastForward = 8;
   if (s.volume < 0) s.volume = 0;
@@ -122,7 +171,17 @@ void save() {
       << "vsync = " << (s.vsync ? "on" : "off") << "\n"
       << "msaa = " << s.msaa << "   # 1 2 4 8\n"
       << "anisotropy = " << s.anisotropy << "   # 1..16\n"
-      << "resolution_scale = " << s.resolutionScale << "   # 0 = window size; N = N x 480 lines (3 = 1440p, 4.5 = 2160p)\n"
+      << "resolution_scale = " << s.resolutionScale << "   # 0 = window size; N = N x 480 lines (3 = 1440p, 4.5 = 2160p, 8 = 3840p)\n"
+      << "ssaa = " << s.ssaa << "   # with resolution_scale 0: render at N x the window size (supersampling), 1..4\n"
+      << "downscale_filter = " << downscaleName(s.downscale) << "   # auto | bilinear | area | bicubic\n"
+      << "post_aa = " << (s.postAA == PostAA::Fxaa ? "fxaa" : "off") << "   # off | fxaa (edge smoothing after rendering)\n"
+      << "sharpen = " << s.sharpen << "   # 0..100 (contrast-adaptive sharpening, %)\n"
+      << "brightness = " << s.brightness << "   # -25..25 (%)\n"
+      << "contrast = " << s.contrast << "   # 50..150 (%, 100 = original)\n"
+      << "gamma = " << s.gamma << "   # 50..200 (%, 100 = original)\n"
+      << "saturation = " << s.saturation << "   # 0..200 (%, 100 = original)\n"
+      << "colorblind = " << colorblindName(s.colorblind) << "   # off | protan | deutan | tritan (colour-blind correction)\n"
+      << "colorblind_strength = " << s.colorblindStrength << "   # 0..100 (%)\n"
       << "backend = " << s.backend << "   # auto | d3d11 | d3d12 | vulkan\n"
       << "show_fps = " << (s.showFps ? "on" : "off") << "\n"
       << "texture_packs = " << (s.texturePacks ? "on" : "off") << "   # Dolphin-format packs in Textures/GFTE01\n"

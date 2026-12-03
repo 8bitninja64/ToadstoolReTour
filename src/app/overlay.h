@@ -8,6 +8,7 @@ namespace overlay {
 struct Actions {
   void (*setFullscreen)(bool on);
   void (*applyDisplay)();      // widescreen / HUD / resolution changed
+  void (*applyGraphics)();     // post-processing changed (live)
   void (*setVolume)(float gain);
   void (*quit)();
   void (*restart)();  // start the game again (an installed update, another disc), then quit

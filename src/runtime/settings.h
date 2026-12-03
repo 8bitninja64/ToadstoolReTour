@@ -9,6 +9,11 @@
 namespace settings {
 
 enum class Hud2D { Centered, Stretched };
+// How the rendered frame is scaled to the window. Auto: area (box) when it is larger than the window,
+// bicubic when smaller, a plain copy when equal.
+enum class Downscale { Auto, Bilinear, Area, Bicubic };
+enum class PostAA { Off, Fxaa };
+enum class Colorblind { Off, Protan, Deutan, Tritan };
 
 struct Settings {
   std::string disc;  // path of the user's disc image (remembered after the first pick)
@@ -27,6 +32,17 @@ struct Settings {
   uint32_t msaa = 4;            // 1, 2, 4, 8
   uint32_t anisotropy = 16;     // 1..16
   float resolutionScale = 0.0f;  // 0: render at the window size; N: N x 480 lines (3 = 1440p)
+  uint32_t ssaa = 1;            // with resolutionScale 0: render at N x the window size (supersampling), 1..4
+  Downscale downscale = Downscale::Auto;
+  // Post-processing of the game image (the menu and FPS counter are never filtered)
+  PostAA postAA = PostAA::Off;
+  int sharpen = 0;               // 0..100 %
+  int brightness = 0;            // -25..25 %
+  int contrast = 100;            // 50..150 %
+  int gamma = 100;               // 50..200 %
+  int saturation = 100;          // 0..200 %
+  Colorblind colorblind = Colorblind::Off;  // colour-blind correction (daltonize)
+  int colorblindStrength = 100;  // 0..100 %
   std::string backend = "auto";  // auto | d3d11 | d3d12 | vulkan
   int windowWidth = 0, windowHeight = 0;  // 0: fit to the display
   bool showFps = false;
@@ -40,6 +56,8 @@ struct Settings {
 Settings& get();
 void load(const std::string& path);  // creates the file with defaults when missing
 void save();
+const char* downscaleName(Downscale d);
+const char* colorblindName(Colorblind c);
 const std::string& path();
 
 // Aspect ratio (width / height) of the presented image, updated by the window app.

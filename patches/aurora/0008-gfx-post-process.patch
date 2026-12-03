@@ -1,0 +1,605 @@
+diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+index 92b734f..a48ba82 100644
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -15,8 +15,33 @@ extern "C" {
+ typedef enum {
+   SAMPLER_BILINEAR,
+   SAMPLER_AREA,
++  SAMPLER_BICUBIC,  /* Catmull-Rom; for upscaling a frame buffer smaller than the window */
+ } AuroraSampler;
+ 
++typedef enum {
++  AURORA_POST_AA_NONE = 0,
++  AURORA_POST_AA_FXAA = 1,
++} AuroraPostAA;
++
++typedef enum {
++  AURORA_COLORBLIND_NONE = 0,
++  AURORA_COLORBLIND_PROTAN = 1,
++  AURORA_COLORBLIND_DEUTAN = 2,
++  AURORA_COLORBLIND_TRITAN = 3,
++} AuroraColorblind;
++
++/* Post-processing of the presented game image (never the ImGui layer). All neutral = the plain copy. */
++typedef struct {
++  uint32_t aa;               /* AuroraPostAA, at render resolution before the resample */
++  float sharpness;           /* 0 = off .. 1: contrast-adaptive sharpening at output resolution */
++  float brightness;          /* additive, 0 = neutral */
++  float contrast;            /* 1 = neutral */
++  float gamma;               /* 1 = neutral; out = in^(1/gamma) */
++  float saturation;          /* 1 = neutral */
++  uint32_t colorblind;       /* AuroraColorblind: daltonize (correction) for that deficiency */
++  float colorblindStrength;  /* 0..1 */
++} AuroraPostProcess;
++
+ typedef enum {
+   BACKEND_AUTO,
+   BACKEND_D3D11,
+@@ -136,6 +161,8 @@ void aurora_set_log_level(AuroraLogLevel level);
+ void aurora_set_pause_on_focus_lost(bool value);
+ void aurora_set_background_input(bool value);
+ void aurora_set_resampler(AuroraSampler sampler);
++/** Post-processing settings, applied from the next frame (any thread). */
++void aurora_set_post_process(const AuroraPostProcess* settings);
+ /** Sets the clock timescale. Default 1.0f. 0.0f is paused. Range 0.0f-16.0f. */
+ void aurora_set_timescale(float scale);
+ 
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 3df2b4a..db89dda 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -27,6 +27,7 @@
+ 
+ #include <SDL3/SDL_filesystem.h>
+ #include <magic_enum.hpp>
++#include <mutex>
+ 
+ #include "system_info.hpp"
+ #include "tracy/Tracy.hpp"
+@@ -261,6 +262,16 @@ bool begin_frame() noexcept {
+   return true;
+ }
+ 
++#ifdef AURORA_ENABLE_GX
++std::mutex g_postMutex;
++webgpu::PostSettings g_postSettings;
++
++webgpu::PostSettings current_post_settings() {
++  std::lock_guard lock{g_postMutex};
++  return g_postSettings;
++}
++#endif
++
+ void end_frame() noexcept {
+   ZoneScoped;
+ #ifdef AURORA_ENABLE_GX
+@@ -285,7 +296,8 @@ void end_frame() noexcept {
+   }
+ #endif
+ 
+-  gfx::end_frame([rmlBindGroup = std::move(rmlBindGroup), rmlOverlay, viewport,
++  const auto post = current_post_settings();
++  gfx::end_frame([rmlBindGroup = std::move(rmlBindGroup), rmlOverlay, viewport, post,
+                   imguiDrawData = std::move(imguiDrawData)](
+                      wgpu::CommandEncoder& encoder, std::vector<gfx::AfterSubmitCallback> afterSubmitCallbacks) {
+     wgpu::Texture currentTexture;
+@@ -308,11 +320,23 @@ void end_frame() noexcept {
+     const bool canPresent = currentTexture && currentView;
+     if (canPresent) {
+       wgpu::BindGroup presentBindGroup;
++      wgpu::RenderPipeline presentPipeline = webgpu::g_CopyPipeline;
+       if (rmlBindGroup && !rmlOverlay) {
+         presentBindGroup = rmlBindGroup;
+       } else {
+-        const auto& resampledSource = webgpu::resample_present_source(encoder, viewport);
+-        presentBindGroup = webgpu::create_copy_bind_group(resampledSource);
++        // Post-processing: FXAA at render resolution, then the resample to the window; sharpening,
++        // colour and colour-blind correction run in the final copy below (ImGui is a later pass).
++        const auto* source = &webgpu::present_source();
++        if (post.aa == AURORA_POST_AA_FXAA) {
++          source = &webgpu::fxaa_pass(encoder, *source);
++        }
++        const auto& resampledSource = webgpu::resample_present_source(encoder, viewport, *source);
++        if (post.finalActive()) {
++          presentBindGroup = webgpu::post_final_bind_group(resampledSource, post);
++          presentPipeline = webgpu::g_PostFinalPipeline;
++        } else {
++          presentBindGroup = webgpu::create_copy_bind_group(resampledSource);
++        }
+       }
+       {
+         const std::array attachments{
+@@ -330,7 +354,7 @@ void end_frame() noexcept {
+         };
+         const auto pass = encoder.BeginRenderPass(&renderPassDescriptor);
+         // Copy EFB -> XFB (swapchain)
+-        pass.SetPipeline(webgpu::g_CopyPipeline);
++        pass.SetPipeline(presentPipeline);
+         pass.SetBindGroup(0, presentBindGroup, 0, nullptr);
+         set_present_viewport(pass, viewport, webgpu::g_graphicsConfig.surfaceConfiguration.width,
+                              webgpu::g_graphicsConfig.surfaceConfiguration.height);
+@@ -477,5 +501,26 @@ void aurora_set_resampler(AuroraSampler sampler) {
+   (void)sampler;
+ #endif
+ }
++void aurora_set_post_process(const AuroraPostProcess* settings) {
++#ifdef AURORA_ENABLE_GX
++  aurora::webgpu::PostSettings post{};
++  if (settings != nullptr) {
++    post = {
++        .aa = settings->aa,
++        .sharpness = settings->sharpness,
++        .brightness = settings->brightness,
++        .contrast = settings->contrast,
++        .gamma = settings->gamma,
++        .saturation = settings->saturation,
++        .colorblind = settings->colorblind,
++        .colorblindStrength = settings->colorblindStrength,
++    };
++  }
++  std::lock_guard lock{aurora::g_postMutex};
++  aurora::g_postSettings = post;
++#else
++  (void)settings;
++#endif
++}
+ void aurora_set_timescale(float scale) { aurora::time::set_scale(scale); }
+ float aurora_get_timescale() { return aurora::time::scale(); }
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 72db69e..1f2bfa2 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -180,11 +180,39 @@ fn sample_area(frag_position: vec4<f32>) -> vec4<f32> {
+ 
+ // END AREA SAMPLER REGION
+ 
++// Catmull-Rom bicubic from 9 bilinear taps (the middle two texels of each axis share one tap).
++fn sample_bicubic(uv: vec2<f32>) -> vec4<f32> {
++    let size = vec2<f32>(textureDimensions(t));
++    let p = uv * size - vec2<f32>(0.5, 0.5);
++    let i = floor(p);
++    let f = p - i;
++    let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
++    let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
++    let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
++    let w3 = f * f * (-0.5 + 0.5 * f);
++    let w12 = w1 + w2;
++    let t0 = (i - vec2<f32>(0.5, 0.5)) / size;
++    let t3 = (i + vec2<f32>(2.5, 2.5)) / size;
++    let t12 = (i + vec2<f32>(0.5, 0.5) + w2 / w12) / size;
++    var c = textureSampleLevel(t, s, vec2<f32>(t0.x, t0.y), 0.0) * (w0.x * w0.y);
++    c += textureSampleLevel(t, s, vec2<f32>(t12.x, t0.y), 0.0) * (w12.x * w0.y);
++    c += textureSampleLevel(t, s, vec2<f32>(t3.x, t0.y), 0.0) * (w3.x * w0.y);
++    c += textureSampleLevel(t, s, vec2<f32>(t0.x, t12.y), 0.0) * (w0.x * w12.y);
++    c += textureSampleLevel(t, s, vec2<f32>(t12.x, t12.y), 0.0) * (w12.x * w12.y);
++    c += textureSampleLevel(t, s, vec2<f32>(t3.x, t12.y), 0.0) * (w3.x * w12.y);
++    c += textureSampleLevel(t, s, vec2<f32>(t0.x, t3.y), 0.0) * (w0.x * w3.y);
++    c += textureSampleLevel(t, s, vec2<f32>(t12.x, t3.y), 0.0) * (w12.x * w3.y);
++    c += textureSampleLevel(t, s, vec2<f32>(t3.x, t3.y), 0.0) * (w3.x * w3.y);
++    return clamp(c, vec4<f32>(0.0), vec4<f32>(1.0));
++}
++
+ @fragment
+ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+     var color = textureSample(t, s, in.uv);
+     if (uniforms.sampler_mode == 1u) {
+         color = sample_area(in.position);
++    } else if (uniforms.sampler_mode == 2u) {
++        color = sample_bicubic(in.uv);
+     }
+     return vec4(color.rgb, 1.0);
+ }
+@@ -217,6 +245,8 @@ uint32_t sampler_mode(AuroraSampler sampler) noexcept {
+   switch (sampler) {
+   case SAMPLER_AREA:
+     return 1;
++  case SAMPLER_BICUBIC:
++    return 2;
+   case SAMPLER_BILINEAR:
+   default:
+     return 0;
+@@ -321,6 +351,7 @@ const TextureWithSampler& present_source() noexcept {
+ void set_resampler(AuroraSampler sampler) noexcept {
+   switch (sampler) {
+   case SAMPLER_AREA:
++  case SAMPLER_BICUBIC:
+   case SAMPLER_BILINEAR:
+     g_Resampler = sampler;
+     return;
+@@ -669,7 +700,11 @@ wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source) {
+ }
+ 
+ const TextureWithSampler& resample_present_source(const wgpu::CommandEncoder& encoder, const Viewport& viewport) {
+-  const auto& source = present_source();
++  return resample_present_source(encoder, viewport, present_source());
++}
++
++const TextureWithSampler& resample_present_source(const wgpu::CommandEncoder& encoder, const Viewport& viewport,
++                                                  const TextureWithSampler& source) {
+   const uint32_t width = viewport_extent(viewport.width);
+   const uint32_t height = viewport_extent(viewport.height);
+   if (!g_resampledFrameBuffer.view || g_resampledFrameBuffer.size.width != width ||
+@@ -730,6 +765,335 @@ const TextureWithSampler& resample_present_source(const wgpu::CommandEncoder& en
+   return g_resampledFrameBuffer;
+ }
+ 
++// --- Post-processing --------------------------------------------------------------------------------
++// Own WGSL implementations of the well-known ideas: a luma-edge FXAA-style blend, contrast-adaptive
++// sharpening (CAS-style weights), simple colour controls and daltonization (Machado et al. 2009
++// deficiency matrices at full severity, error redistributed to the channels the viewer can see).
++struct PostUniformBlock {
++  float size[2];
++  float invSize[2];
++  float sharpPeak;
++  float brightness;
++  float contrast;
++  float invGamma;
++  float saturation;
++  uint32_t flags;
++  uint32_t colorblind;
++  float colorblindStrength;
++};
++static_assert(sizeof(PostUniformBlock) == 48);
++
++constexpr std::string_view postShaderSource = R"(
++struct Post {
++    size: vec2<f32>,
++    inv_size: vec2<f32>,
++    sharp_peak: f32,
++    brightness: f32,
++    contrast: f32,
++    inv_gamma: f32,
++    saturation: f32,
++    flags: u32,
++    colorblind: u32,
++    colorblind_strength: f32,
++};
++
++struct VertexOutput {
++    @builtin(position) position: vec4<f32>,
++    @location(0) uv: vec2<f32>,
++};
++
++@group(0) @binding(0) var<uniform> u: Post;
++@group(0) @binding(1) var s: sampler;
++@group(0) @binding(2) var t: texture_2d<f32>;
++
++var<private> pos: array<vec2<f32>, 3> = array<vec2<f32>, 3>(
++    vec2(-1.0, 1.0),
++    vec2(-1.0, -3.0),
++    vec2(3.0, 1.0),
++);
++var<private> uvs: array<vec2<f32>, 3> = array<vec2<f32>, 3>(
++    vec2(0.0, 0.0),
++    vec2(0.0, 2.0),
++    vec2(2.0, 0.0),
++);
++
++@vertex
++fn vs_main(@builtin(vertex_index) vtxIdx: u32) -> VertexOutput {
++    var out: VertexOutput;
++    out.position = vec4<f32>(pos[vtxIdx], 0.0, 1.0);
++    out.uv = uvs[vtxIdx];
++    return out;
++}
++
++fn luma(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.299, 0.587, 0.114)); }
++fn tap(uv: vec2<f32>) -> vec3<f32> { return textureSampleLevel(t, s, uv, 0.0).rgb; }
++
++// Edge anti-aliasing: find the local luma gradient from the four diagonal neighbours, then blend
++// along the edge (perpendicular to the gradient); keep the wider blend unless it overshoots.
++@fragment
++fn fs_fxaa(in: VertexOutput) -> @location(0) vec4<f32> {
++    let px = u.inv_size;
++    let uv = in.uv;
++    let m = tap(uv);
++    let lm = luma(m);
++    let lnw = luma(tap(uv + vec2<f32>(-1.0, -1.0) * px));
++    let lne = luma(tap(uv + vec2<f32>(1.0, -1.0) * px));
++    let lsw = luma(tap(uv + vec2<f32>(-1.0, 1.0) * px));
++    let lse = luma(tap(uv + vec2<f32>(1.0, 1.0) * px));
++    let lo = min(lm, min(min(lnw, lne), min(lsw, lse)));
++    let hi = max(lm, max(max(lnw, lne), max(lsw, lse)));
++    if (hi - lo < max(0.0312, hi * 0.125)) {
++        return vec4<f32>(m, 1.0);
++    }
++    var dir = vec2<f32>((lsw + lse) - (lnw + lne), (lnw + lsw) - (lne + lse));
++    let bias = max((lnw + lne + lsw + lse) * 0.03125, 1.0 / 128.0);
++    dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + bias), vec2<f32>(-8.0), vec2<f32>(8.0)) * px;
++    let inner = 0.5 * (tap(uv - dir / 6.0) + tap(uv + dir / 6.0));
++    let outer = 0.5 * inner + 0.25 * (tap(uv - dir * 0.5) + tap(uv + dir * 0.5));
++    let lw = luma(outer);
++    if (lw < lo || lw > hi) {
++        return vec4<f32>(inner, 1.0);
++    }
++    return vec4<f32>(outer, 1.0);
++}
++
++fn ld(p: vec2<i32>) -> vec3<f32> {
++    let mx = vec2<i32>(textureDimensions(t)) - vec2<i32>(1, 1);
++    return textureLoad(t, clamp(p, vec2<i32>(0, 0), mx), 0).rgb;
++}
++
++fn mul3(r0: vec3<f32>, r1: vec3<f32>, r2: vec3<f32>, c: vec3<f32>) -> vec3<f32> {
++    return vec3<f32>(dot(r0, c), dot(r1, c), dot(r2, c));
++}
++
++fn simulate_cvd(c: vec3<f32>, kind: u32) -> vec3<f32> {
++    if (kind == 1u) {
++        return mul3(vec3<f32>(0.152286, 1.052583, -0.204868), vec3<f32>(0.114503, 0.786281, 0.099216),
++                    vec3<f32>(-0.003882, -0.048116, 1.051998), c);
++    }
++    if (kind == 2u) {
++        return mul3(vec3<f32>(0.367322, 0.860646, -0.227968), vec3<f32>(0.280085, 0.672501, 0.047413),
++                    vec3<f32>(-0.011820, 0.042940, 0.968881), c);
++    }
++    return mul3(vec3<f32>(1.255528, -0.076749, -0.178779), vec3<f32>(-0.078411, 0.930809, 0.147602),
++                vec3<f32>(0.004733, 0.691367, 0.303900), c);
++}
++
++// Daltonize in linear light: what the viewer loses (original - simulated) is moved into channels
++// they still distinguish (red-green losses into green/blue, blue-yellow losses into red/green).
++fn correct_cvd(c: vec3<f32>) -> vec3<f32> {
++    let lin = pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.2));
++    let err = lin - simulate_cvd(lin, u.colorblind);
++    var shift: vec3<f32>;
++    if (u.colorblind == 3u) {
++        shift = vec3<f32>(err.r + 0.7 * err.b, err.g + 0.7 * err.b, 0.0);
++    } else {
++        shift = vec3<f32>(0.0, err.g + 0.7 * err.r, err.b + 0.7 * err.r);
++    }
++    let corrected = clamp(lin + shift * u.colorblind_strength, vec3<f32>(0.0), vec3<f32>(1.0));
++    return pow(corrected, vec3<f32>(1.0 / 2.2));
++}
++
++@fragment
++fn fs_final(in: VertexOutput) -> @location(0) vec4<f32> {
++    let p = vec2<i32>(in.uv * u.size);
++    var e = ld(p);
++    if ((u.flags & 1u) != 0u) {
++        let a = ld(p + vec2<i32>(-1, -1));
++        let b = ld(p + vec2<i32>(0, -1));
++        let c = ld(p + vec2<i32>(1, -1));
++        let d = ld(p + vec2<i32>(-1, 0));
++        let f = ld(p + vec2<i32>(1, 0));
++        let g = ld(p + vec2<i32>(-1, 1));
++        let h = ld(p + vec2<i32>(0, 1));
++        let i = ld(p + vec2<i32>(1, 1));
++        // Soft min/max over the cross plus the box, then a per-channel amount that backs off
++        // where the local range is already high (no halos on hard edges).
++        let mn_cross = min(min(min(d, e), min(f, b)), h);
++        let mx_cross = max(max(max(d, e), max(f, b)), h);
++        let mn = mn_cross + min(mn_cross, min(min(a, c), min(g, i)));
++        let mx = mx_cross + max(mx_cross, max(max(a, c), max(g, i)));
++        let amp = sqrt(clamp(min(mn, vec3<f32>(2.0) - mx) / max(mx, vec3<f32>(1e-5)), vec3<f32>(0.0), vec3<f32>(1.0)));
++        let w = amp * u.sharp_peak;
++        e = clamp(((b + d + f + h) * w + e) / (vec3<f32>(1.0) + 4.0 * w), vec3<f32>(0.0), vec3<f32>(1.0));
++    }
++    if ((u.flags & 2u) != 0u) {
++        e = (e - vec3<f32>(0.5)) * u.contrast + vec3<f32>(0.5 + u.brightness);
++        e = pow(max(e, vec3<f32>(0.0)), vec3<f32>(u.inv_gamma));
++        e = mix(vec3<f32>(dot(e, vec3<f32>(0.2126, 0.7152, 0.0722))), e, u.saturation);
++        e = clamp(e, vec3<f32>(0.0), vec3<f32>(1.0));
++    }
++    if ((u.flags & 4u) != 0u) {
++        e = correct_cvd(e);
++    }
++    return vec4<f32>(e, 1.0);
++}
++)"sv;
++
++wgpu::RenderPipeline g_PostFinalPipeline;
++static wgpu::RenderPipeline g_FxaaPipeline;
++static wgpu::Buffer g_FxaaUniformBuffer;
++static wgpu::Buffer g_PostUniformBuffer;
++static TextureWithSampler g_fxaaFrameBuffer;
++
++static wgpu::Buffer make_post_uniform_buffer(const char* label) {
++  const wgpu::BufferDescriptor descriptor{
++      .label = label,
++      .usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::Uniform,
++      .size = sizeof(PostUniformBlock),
++  };
++  return g_device.CreateBuffer(&descriptor);
++}
++
++void create_post_pipelines() {
++  wgpu::ShaderSourceWGSL sourceDescriptor{};
++  sourceDescriptor.code = postShaderSource;
++  const wgpu::ShaderModuleDescriptor moduleDescriptor{
++      .nextInChain = &sourceDescriptor,
++      .label = "Post Process Module",
++  };
++  auto module = g_device.CreateShaderModule(&moduleDescriptor);
++  const wgpu::PipelineLayoutDescriptor layoutDescriptor{
++      .bindGroupLayoutCount = 1,
++      .bindGroupLayouts = &g_ResampleBindGroupLayout,
++  };
++  auto pipelineLayout = g_device.CreatePipelineLayout(&layoutDescriptor);
++  const auto make = [&](const char* label, const char* entryPoint) {
++    const std::array colorTargets{wgpu::ColorTargetState{
++        .format = g_graphicsConfig.surfaceConfiguration.format,
++        .writeMask = wgpu::ColorWriteMask::All,
++    }};
++    const wgpu::FragmentState fragmentState{
++        .module = module,
++        .entryPoint = entryPoint,
++        .targetCount = colorTargets.size(),
++        .targets = colorTargets.data(),
++    };
++    const wgpu::RenderPipelineDescriptor pipelineDescriptor{
++        .label = label,
++        .layout = pipelineLayout,
++        .vertex =
++            wgpu::VertexState{
++                .module = module,
++                .entryPoint = "vs_main",
++            },
++        .primitive =
++            wgpu::PrimitiveState{
++                .topology = wgpu::PrimitiveTopology::TriangleList,
++            },
++        .multisample =
++            wgpu::MultisampleState{
++                .count = 1,
++                .mask = UINT32_MAX,
++            },
++        .fragment = &fragmentState,
++    };
++    return g_device.CreateRenderPipeline(&pipelineDescriptor);
++  };
++  g_FxaaPipeline = make("Post FXAA Pipeline", "fs_fxaa");
++  g_PostFinalPipeline = make("Post Final Pipeline", "fs_final");
++  g_FxaaUniformBuffer = make_post_uniform_buffer("Post FXAA Uniform Buffer");
++  g_PostUniformBuffer = make_post_uniform_buffer("Post Final Uniform Buffer");
++}
++
++void destroy_post_pipelines() {
++  g_PostFinalPipeline = {};
++  g_FxaaPipeline = {};
++  g_FxaaUniformBuffer = {};
++  g_PostUniformBuffer = {};
++  g_fxaaFrameBuffer = {};
++}
++
++static PostUniformBlock post_uniforms(uint32_t width, uint32_t height, const PostSettings& settings) {
++  const float sharp = std::clamp(settings.sharpness, 0.f, 1.f);
++  uint32_t flags = 0;
++  if (sharp > 0.f) {
++    flags |= 1;
++  }
++  if (settings.colorActive()) {
++    flags |= 2;
++  }
++  if (settings.cvdActive() && settings.colorblind <= 3) {
++    flags |= 4;
++  }
++  return {
++      .size = {static_cast<float>(width), static_cast<float>(height)},
++      .invSize = {1.f / static_cast<float>(std::max(width, 1u)), 1.f / static_cast<float>(std::max(height, 1u))},
++      .sharpPeak = -1.f / (8.f + (5.f - 8.f) * sharp),
++      .brightness = settings.brightness,
++      .contrast = settings.contrast,
++      .invGamma = 1.f / std::max(settings.gamma, 0.05f),
++      .saturation = settings.saturation,
++      .flags = flags,
++      .colorblind = settings.colorblind,
++      .colorblindStrength = std::clamp(settings.colorblindStrength, 0.f, 1.f),
++  };
++}
++
++static wgpu::BindGroup post_bind_group(const wgpu::Buffer& uniforms, const TextureWithSampler& source) {
++  const std::array bindGroupEntries{
++      wgpu::BindGroupEntry{
++          .binding = 0,
++          .buffer = uniforms,
++          .size = sizeof(PostUniformBlock),
++      },
++      wgpu::BindGroupEntry{
++          .binding = 1,
++          .sampler = source.sampler,
++      },
++      wgpu::BindGroupEntry{
++          .binding = 2,
++          .textureView = source.view,
++      },
++  };
++  const wgpu::BindGroupDescriptor bindGroupDescriptor{
++      .layout = g_ResampleBindGroupLayout,
++      .entryCount = bindGroupEntries.size(),
++      .entries = bindGroupEntries.data(),
++  };
++  return g_device.CreateBindGroup(&bindGroupDescriptor);
++}
++
++const TextureWithSampler& fxaa_pass(const wgpu::CommandEncoder& encoder, const TextureWithSampler& source) {
++  const uint32_t width = source.size.width;
++  const uint32_t height = source.size.height;
++  if (!g_fxaaFrameBuffer.view || g_fxaaFrameBuffer.size.width != width || g_fxaaFrameBuffer.size.height != height ||
++      g_fxaaFrameBuffer.format != source.format) {
++    g_fxaaFrameBuffer = create_render_texture(width, height, false);
++  }
++  AURORA_ASSERT(gfx::render_worker::is_worker_thread(), "Post queue write must run on the render worker");
++  const auto uniform = post_uniforms(width, height, PostSettings{});
++  g_queue.WriteBuffer(g_FxaaUniformBuffer, 0, &uniform, sizeof(uniform));
++  const auto bindGroup = post_bind_group(g_FxaaUniformBuffer, source);
++  const std::array attachments{
++      wgpu::RenderPassColorAttachment{
++          .view = g_fxaaFrameBuffer.view,
++          .loadOp = wgpu::LoadOp::Clear,
++          .storeOp = wgpu::StoreOp::Store,
++      },
++  };
++  const wgpu::RenderPassDescriptor renderPassDescriptor{
++      .label = "Post FXAA render pass",
++      .colorAttachmentCount = attachments.size(),
++      .colorAttachments = attachments.data(),
++      .timestampWrites = gpu_prof::pass_writes("FXAA"),
++  };
++  const auto pass = encoder.BeginRenderPass(&renderPassDescriptor);
++  pass.SetPipeline(g_FxaaPipeline);
++  pass.SetBindGroup(0, bindGroup, 0, nullptr);
++  pass.SetViewport(0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0.f, 1.f);
++  pass.Draw(3);
++  pass.End();
++  return g_fxaaFrameBuffer;
++}
++
++wgpu::BindGroup post_final_bind_group(const TextureWithSampler& source, const PostSettings& settings) {
++  AURORA_ASSERT(gfx::render_worker::is_worker_thread(), "Post queue write must run on the render worker");
++  const auto uniform = post_uniforms(source.size.width, source.size.height, settings);
++  g_queue.WriteBuffer(g_PostUniformBuffer, 0, &uniform, sizeof(uniform));
++  return post_bind_group(g_PostUniformBuffer, source);
++}
++
+ static wgpu::BackendType to_wgpu_backend(AuroraBackend backend) {
+   switch (backend) {
+   case BACKEND_WEBGPU:
+@@ -1095,6 +1459,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+   };
+   create_copy_pipeline();
+   create_resample_pipeline();
++  create_post_pipelines();
+   gpu_prof::initialize();
+   resize_swapchain(size.fb_width, size.fb_height, size.native_fb_width, size.native_fb_height, true);
+   g_initialized = true;
+@@ -1113,6 +1478,7 @@ void shutdown() {
+   g_ResamplePipeline = {};
+   g_ResampleUniformBuffer = {};
+   g_resampledFrameBuffer = {};
++  destroy_post_pipelines();
+   g_frameBuffer = {};
+   g_frameBufferResolved = {};
+   g_depthBuffer = {};
+diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index ecdbdda..87d2f93 100644
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -77,6 +77,26 @@ AuroraSampler get_resampler() noexcept;
+ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_height, uint32_t content_width,
+                                     uint32_t content_height) noexcept;
+ const TextureWithSampler& resample_present_source(const wgpu::CommandEncoder& encoder, const Viewport& viewport);
++const TextureWithSampler& resample_present_source(const wgpu::CommandEncoder& encoder, const Viewport& viewport,
++                                                  const TextureWithSampler& source);
++
++// Post-processing (render worker only): FXAA at render resolution, then sharpening, colour and
++// colour-blind correction in the final copy to the swapchain (before ImGui, which stays unfiltered).
++struct PostSettings {
++  uint32_t aa = 0;
++  float sharpness = 0.f, brightness = 0.f, contrast = 1.f, gamma = 1.f, saturation = 1.f;
++  uint32_t colorblind = 0;
++  float colorblindStrength = 1.f;
++  bool colorActive() const { return brightness != 0.f || contrast != 1.f || gamma != 1.f || saturation != 1.f; }
++  bool cvdActive() const { return colorblind != 0 && colorblindStrength > 0.f; }
++  bool finalActive() const { return sharpness > 0.f || colorActive() || cvdActive(); }
++};
++extern wgpu::RenderPipeline g_PostFinalPipeline;
++void create_post_pipelines();
++void destroy_post_pipelines();
++const TextureWithSampler& fxaa_pass(const wgpu::CommandEncoder& encoder, const TextureWithSampler& source);
++// Bind group for g_PostFinalPipeline drawing `source` (at its own size) with these settings.
++wgpu::BindGroup post_final_bind_group(const TextureWithSampler& source, const PostSettings& settings);
+ void draw_clear(const wgpu::RenderPassEncoder& pass, bool clearColor, bool clearAlpha, bool clearDepth,
+                 const Vec4<float>& clearColorValue, float clearDepthValue);
+ 
