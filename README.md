@@ -20,8 +20,13 @@ See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md
   (the application's name is what Discord shows; none ships with the game).
 - **F12**: screenshot of the game image at its rendered resolution, saved to the Screenshots folder in the
   user data folder (next to settings.ini).
-- **F9**: hide or show the in-match HUD (photo mode). F1 > Display also places the HUD at the screen edges and
-  sets its size.
+- **F9**: hide or show the in-match HUD (photo mode; remembered until you press F9 again). F1 > Display also places
+  the HUD at the screen edges and sets its size.
+- Every new display option starts at the original look, except two pure quality options that are on by default
+  and can be turned off in F1 > Display: the game's camera widened for widescreen (no pop-in at the sides) and
+  anisotropic filtering on all 3D textures. Shadows are also drawn correctly with the centered widescreen HUD.
+- After updating to a version that adds game hooks, the first start compiles the game code from your disc again
+  (a few minutes, as on the very first start).
 - **Tab** (or right stick click): fast-forward while held (2-8x, or toggle; F1 > Game).
 - **Alt+Enter / F11**: fullscreen.
 - Modern features done and planned: [docs/MODERN_FEATURES.md](docs/MODERN_FEATURES.md).

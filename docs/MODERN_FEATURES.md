@@ -41,21 +41,53 @@ Rules for every feature (from the recomp-master graphics module and the project'
 | Full-resolution screen effects (hq_effects, default off = original): the game's per-frame 640x480 -> 320x240 box-filtered capture (read through projective texgens, e.g. the glass-shatter camera change) is resolved at full internal resolution | gx_bridge bp 0x52 (MGTT_HQ_EFFECTS=0/1) | MGTT_GX_COPYLOG marks 617 captures "(full res)"; EFB shots of the shatter show crisper text and grass on the shards, placement and geometry unchanged; no errors. Default off because not every reader of the capture was inspected |
 | Frame interpolation, experimental (frame_interpolation off / auto / 2 / 3 / 4, default off; interp_objects, default on; F1 > Display > Frame rate): in a match each game frame is presented K times; the sub-frames before the real one move the 3D from frame N-1's pose toward N's. The bridge records every direct position-matrix load and projection block with its stream offset (shifted past commitHud's HUD inserts) and which loads perspective draws use; gx_interp::prepare pairs loads with the previous frame's by draw key, finds the camera delta the static scene agrees on (consensus), rejects cuts (projection change > 15 %, rotation > 25 deg, jump > 0.35 x median depth) and pairs moving objects with their own previous pose; apply/restore patch the stream in place, a restore tail puts back the XF state. 2D (orthographic) draws are never touched, so the HUD shows frame N in every sub-frame. Arenas/retired buffers are triple-buffered so frame N can be shown again after the guest was released. Sub-frames go out on sub-ticks (vsync off); auto = display Hz / 60 (240 Hz -> 4); a guard lowers K for 15 s when K presents do not fit in a game frame | gx_interp.{h,cpp}, gx_bridge (recordMtx/recordProj/noteDraw/finishInterp, 3 slots), main_window K loop; env MGTT_INTERP, MGTT_INTERP_OBJECTS, MGTT_INTERP_STATS(=2 per frame), MGTT_INTERP_CHECK, MGTT_INTERP_VERIFY, MGTT_INTERP_FORCE_ALPHA, MGTT_INTERP_GUARD=0, MGTT_SHOT_SUB | snapshot immutability: verified in code (a changed vertex-array/texture snapshot gets a new buffer, the old one is retired) and at run time (MGTT_INTERP_VERIFY hashed every buffer frame N references before and after its sub-frames: 0 of 516k changed). Offsets: MGTT_INTERP_CHECK 0 errors in every run, including hud=edges with 34-42 HUD inserts per frame. alpha=1 gate: sub-frames bit-identical to the real frame (K=3 at the tee: 7/7; hud=edges at the tee: 7/7). alpha=0 gate during aim rotation: sub-frame vs frame N-1 mean diff 0.9-1.7 vs 11.3-12.0 between N-1 and N (sky, hills, course match; residue = wind-animated leaves, N's HUD and labels). Swing/flight EFB sequences look coherent. 960x540 window captures at 2x and auto (240 Hz -> 4x): no artefacts; pacing 60 frames/s with 120 presents/s (longest present gap ~9 ms) and 240 presents/s (~5 ms); prepare 0.15-0.4 ms per frame. Off: no records, K=1, the old single present (60 frames/s, longest gap ~17.5 ms) |
 
+## Integration check (2026-12-03, after all of the above)
+
+- Review of every commit since ff38447 (bridge byte stream, threads, settings parse/write, defaults, guest writes,
+  Linux portability). One real bug fixed: an F12 request whose readback never arrived blocked every later F12
+  (now times out after 5 s). No offset, threading or settings round-trip errors found; every guest RAM write
+  (camera aspect, fovY, world-to-screen x) is given back when its feature is off and touches rendering only.
+- Defaults, 3 scripted hole-1 runs: no crash, 600 frames per 10.0 s in the match, every match second 60 frames/s
+  with 0 gaps over 20 ms; EFB shots of menus, hole intro and tee look as before.
+- All together (window_keys, ~170 s, 960x540): hud=edges + hud_scale 85, fov 115, lod_bias -0.5, FXAA, sharpen 50,
+  saturation 110, Window x2 supersampling with area scaling, hq_effects, frame_interpolation 2: 60 frames/s with
+  120 presents/s once the pipeline cache was warm, F12 saved 1920x1080, F1 menu, Tab fast-forward, no errors.
+  F9 toggled reliably in a dedicated run (3 taps -> hidden / shown / hidden, notice each time); in the long run one
+  of two taps during a cold-cache stall at character select did not register (cause not found; hide_hud is
+  remembered, so the next F9 fixes it).
+- Skip intro (Start pressed in the opening movie from 3.9 s; the title screen showed at the 16 s capture) and the F1
+  menu over the title screen work.
+- Linux: the runtime builds in WSL (gcc 15, no errors); not run on Linux in this pass.
+- Known, pre-existing: the guest OSPanic "DEMOInit2.c:1233 queue_top: queue empty" (src/runtime/hw.h, gx_fifo.cpp)
+  still hits now and then (4 times in about 45 test runs across the feature steps, mostly at boot with cold
+  shader caches, once while another test was building in parallel). Not caused by these features (the default GPU path and handoff are unchanged), not fixed.
+
+## Deferred (with reasons)
+
+- **Strokes / hole / course in the Discord status**: the stroke byte (0x806CB34A, guard 0x806CB349 = 0xFF) needs the
+  3-run check in several modes (Doubles, Ring Attack) first; then it is a one-line text change in discord::update.
+- **hq_effects as the default**: only the glass-shatter reader of the 320x240 capture was checked (7 readers).
+- **Copy remap/crop for wide_camera=off and caller-specific 0x8001EBAC handling** (sun/flare sampling): no visible
+  defect was found that they would fix; the centered HUD gives every caller 4:3-space x, as before.
+- **Visible gain from forcing anisotropy**: none measurable on hole 1 (the course ground is already ANISO_4 by the
+  game itself); kept on by default because it costs nothing. The visible sharpening is the mip bias (default 0).
+- **hud_edge_max_aspect** (cap the edge HUD on 21:9/32:9): not implemented; at 21:9 the panels go to the far corners.
+- **Frame interpolation of world-anchored 2D, CPU-written geometry (leaves, ball trail), shadows**: they stay at frame
+  N in sub-frames (see Later). Only one real camera cut was seen on hole 1.
+- **Live MSAA / anisotropy level changes, quality presets, persistent pipeline cache, fullscreen modes and
+  monitor choice, retro filters, movie upscaling, HDR**: not started (critic's missing-feature list).
+- **Not tested anywhere yet**: other courses, replays, multiplayer split HUDs, physical pads and GameCube adapters,
+  a real Discord app, real 120/144 Hz VRR viewing, a Linux run of the new features, Steam Deck.
+
 ## Next (small, high value)
 
-1. **HUD at the screen edges**: done (see above). Not yet checked: other courses, multiplayer split HUDs, replays,
-   21:9 windows (the HUD then goes to the far corners; a maximum edge aspect could cap it).
-2. **Widescreen edge culling**: done (see above). Not yet checked: other courses, replays. 21:9 window: the
-   tee view and HUD checked (window captures at 1260x540).
-6. **FOV / ultrawide / hq effects**: done (see above). Not yet checked: other courses, replays, 32:9, FOV with
-   wide_camera off, every reader of the 320x240 capture (before making hq_effects the default).
-3. **Discord Rich Presence**: done with menus / on the course only (see above). Strokes (0x806CB34A, guard 0x806CB349
-   = 0xFF), hole, course and mode need the 3-run, multi-mode RAM check first. Not yet tried with a real Discord
-   (the user's own application id) or on Linux.
-4. **Quick restart hole / mulligan** as an F1 action in Practice and Stroke Play only (score rules stay intact
+1. **Discord status details** (strokes, hole, course) after the RAM check above.
+2. **Quick restart hole / mulligan** as an F1 action in Practice and Stroke Play only (score rules stay intact
    in Tournaments). Needs the game's own "retry" path, found with Ghidra.
-5. **Controller glyphs**: done, plus gamepad remapping (see above). Not yet tried with physical pads (only SDL
-   virtual pads) or GameCube adapters.
+3. **Wider test pass** of the new display options on other courses, replays and 21:9 (HUD edges, wide camera,
+   FOV, hq_effects readers), then decide hq_effects' default.
+4. **Persistent pipeline cache / warm-up**: cold-cache stalls of 3-6 s at the first hole are the largest
+   remaining hitch (seen with every option set, on and off).
 
 ## Later (large or risky)
 

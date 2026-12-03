@@ -146,6 +146,10 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   APPDATA (Windows) to a scratch folder with a copy of Card A/settings/caches, and run from a scratch working dir.
 - Test inputs: MGTT_INPUT="900:START,1000:START,1100:A,1180:A,..." reaches a round on hole 1 (~36 s);
   delete %APPDATA%/Toadstool ReTour/USA/Card A for the first-boot save path.
+- Integration (2026-12-03): all modern-feature steps reviewed together; regression and deferred list in
+  docs/MODERN_FEATURES.md. Other sessions may run tests in this tree at the same time: never kill every
+  ToadstoolReTour.exe (only your own PIDs) and check `git -C extern/aurora diff` for someone else's temporary edits
+  before building or saving a patch. The "queue_top: queue empty" OSPanic is pre-existing and still open.
 
 ## Status (2026-12-02)
 Intro movies, title, save create/load, menus, tournament, gameplay on hole 1 (Windows; Linux reaches gameplay
