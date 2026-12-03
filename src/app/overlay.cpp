@@ -23,6 +23,9 @@ namespace {
 
 Actions g_actions{};
 bool g_open = false;
+// A short notice in the corner (screenshot saved ...).
+std::string g_notice;
+double g_noticeUntil = 0;
 
 struct ResolutionChoice {
   const char* label;
@@ -287,6 +290,17 @@ void applyGraphics() {
   if (g_actions.applyGraphics) g_actions.applyGraphics();
 }
 
+std::string screenshotDir() {
+  std::string dir = settings::path();
+  size_t slash = dir.find_last_of("/\\");
+  dir = slash == std::string::npos ? std::string(".") : dir.substr(0, slash);
+  dir += "/Screenshots";
+#ifdef _WIN32
+  for (char& c : dir)
+    if (c == '/') c = '\\';  // one separator style in the path shown to the player
+#endif
+  return dir;
+}
 
 bool drawDisplay(settings::Settings& st) {
   bool changed = false;
@@ -407,6 +421,9 @@ bool drawDisplay(settings::Settings& st) {
   changed |= ImGui::Checkbox("VSync", &st.vsync);
   nextStartNote();
   changed |= ImGui::Checkbox("Show FPS counter", &st.showFps);
+  subHeader("Screenshots");
+  ImGui::TextDisabled("F12 saves the game image at its rendered resolution (without this menu) to:");
+  ImGui::TextWrapped("%s", screenshotDir().c_str());
   return changed;
 }
 
@@ -667,6 +684,13 @@ void drawSettings() {
 
 }  // namespace
 
+void notify(const std::string& text, double seconds) {
+  g_notice = text;
+  g_noticeUntil = ImGui::GetTime() + seconds;
+}
+
+std::string screenshotFolder() { return screenshotDir(); }
+
 void init(const Actions& actions) {
   g_actions = actions;
   loadFonts();
@@ -731,6 +755,15 @@ void draw(float presentedFps, unsigned long long frame) {
                                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
                                           ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs))
       ImGui::TextColored(kGold, ">> %ux", ff);
+    ImGui::End();
+  }
+  if (!g_notice.empty() && ImGui::GetTime() < g_noticeUntil) {
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 8, io.DisplaySize.y - 8), ImGuiCond_Always, ImVec2(1, 1));
+    ImGui::SetNextWindowBgAlpha(0.6f);
+    if (ImGui::Begin("##notice", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                              ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                                              ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs))
+      ImGui::TextUnformatted(g_notice.c_str());
     ImGui::End();
   }
   if (g_open) {

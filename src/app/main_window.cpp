@@ -8,6 +8,7 @@
 #include "first_start.h"
 #include "update_check.h"
 #include "frame_shot.h"
+#include "screenshot.h"
 #include "overlay.h"
 #include "pad_input.h"
 #include "guest_sched.h"
@@ -709,6 +710,11 @@ int main(int argc, char** argv) {
     const AuroraEvent* event = aurora_update();
     while (event && event->type != AURORA_NONE) {
       if (event->type == AURORA_EXIT) exiting = true;
+      // F12: screenshot of the game image (screenshot.cpp). From the key event, so a short press is
+      // not missed while a frame takes long (the keyboard state only shows keys held at poll time).
+      if (event->type == AURORA_SDL_EVENT && event->sdl.type == SDL_EVENT_KEY_DOWN && !event->sdl.key.repeat &&
+          event->sdl.key.scancode == SDL_SCANCODE_F12 && !overlay::isCapturingKey())
+        screenshot::request();
       ++event;
     }
     if (exiting) break;
@@ -762,6 +768,7 @@ int main(int argc, char** argv) {
       if (haveFrame && !empty) GXCallDisplayList(frame.data(), (u32)frame.size());
       if (haveFrame && !holding) frameshot::capture(consumedFrames);
       frameshot::poll();
+      screenshot::poll();
       overlay::draw(fps, consumedFrames);
       // Once the FIFO is processed Aurora holds its own copies of everything it read from
       // guest memory: let the game build its next frame while this one is presented.

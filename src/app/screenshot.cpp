@@ -1,0 +1,111 @@
+// F12 screenshots: Aurora reads back the game image at render resolution (post-processing applied,
+// no menu or FPS counter); it is written as a PNG into <user data>/Screenshots on a worker thread.
+#include "screenshot.h"
+
+#include "log.h"
+#include "overlay.h"
+
+#include <aurora/aurora.h>
+#include <png.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <filesystem>
+#include <mutex>
+#include <string>
+#include <thread>
+
+namespace screenshot {
+namespace {
+
+bool g_requested = false;  // waiting for Aurora's pixels
+std::mutex g_doneMutex;
+std::string g_done;  // the notice for a finished (or failed) save, shown by the main thread
+std::atomic_int g_saving{0};
+
+bool writePng(const std::filesystem::path& path, const uint8_t* rgba, uint32_t w, uint32_t h) {
+#ifdef _WIN32
+  FILE* f = _wfopen(path.c_str(), L"wb");
+#else
+  FILE* f = fopen(path.c_str(), "wb");
+#endif
+  if (!f) return false;
+  png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+  png_infop info = png ? png_create_info_struct(png) : nullptr;
+  if (!png || !info || setjmp(png_jmpbuf(png))) {
+    png_destroy_write_struct(&png, &info);
+    fclose(f);
+    return false;
+  }
+  png_init_io(png, f);
+  png_set_compression_level(png, 6);
+  png_set_IHDR(png, info, w, h, 8, PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
+               PNG_FILTER_TYPE_DEFAULT);
+  png_write_info(png, info);
+  png_set_filler(png, 0, PNG_FILLER_AFTER);  // rows are RGBA; the alpha byte is dropped
+  for (uint32_t y = 0; y < h; y++) png_write_row(png, const_cast<png_bytep>(rgba + (size_t)y * w * 4));
+  png_write_end(png, nullptr);
+  png_destroy_write_struct(&png, &info);
+  return fclose(f) == 0;
+}
+
+std::string timestamp() {
+  std::time_t t = std::time(nullptr);
+  std::tm tm{};
+#ifdef _WIN32
+  localtime_s(&tm, &t);
+#else
+  localtime_r(&t, &tm);
+#endif
+  char buf[32];
+  std::strftime(buf, sizeof(buf), "%Y-%m-%d_%H-%M-%S", &tm);
+  return buf;
+}
+
+}  // namespace
+
+void request() {
+  if (g_requested || g_saving.load() > 2) return;  // one at a time (a few may still be writing)
+  g_requested = true;
+  aurora_request_screenshot();
+}
+
+void poll() {
+  {
+    std::lock_guard lock(g_doneMutex);
+    if (!g_done.empty()) {
+      overlay::notify(g_done, 3.0);
+      g_done.clear();
+    }
+  }
+  if (!g_requested) return;
+  uint8_t* pixels = nullptr;
+  uint32_t w = 0, h = 0;
+  if (!aurora_take_screenshot(&pixels, &w, &h)) return;
+  g_requested = false;
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::u8path(overlay::screenshotFolder());
+  std::string name = "ToadstoolReTour_" + timestamp();
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  fs::path path = dir / fs::u8path(name + ".png");
+  for (int i = 2; fs::exists(path, ec) && i < 100; i++) path = dir / fs::u8path(name + "_" + std::to_string(i) + ".png");
+  g_saving++;
+  std::thread([pixels, w, h, path] {
+    const bool ok = writePng(path, pixels, w, h);
+    std::free(pixels);
+    auto u8 = path.filename().u8string();
+    std::string file(reinterpret_cast<const char*>(u8.c_str()), u8.size());
+    if (ok) LOG_INFO("screenshot %ux%u saved: %s", w, h, file.c_str());
+    else LOG_WARN("screenshot: cannot write %s", file.c_str());
+    std::lock_guard lock(g_doneMutex);
+    g_done = ok ? "Screenshot saved: " + file + " (" + std::to_string(w) + "x" + std::to_string(h) + ")"
+                : "Could not save the screenshot";
+    g_saving--;
+  }).detach();
+}
+
+}  // namespace screenshot

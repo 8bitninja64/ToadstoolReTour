@@ -1,0 +1,242 @@
+diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+index a48ba82..73bb607 100644
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -173,6 +173,12 @@ AuroraBackend aurora_get_backend();
+ const AuroraBackend* aurora_get_available_backends(size_t* count);
+ float aurora_get_timescale();
+ 
++/** Asks for a screenshot of the next presented frame: the game image at render resolution with the
++ * post-processing applied and without ImGui. */
++void aurora_request_screenshot();
++/** When one is ready: RGBA8 pixels (malloc'd; the caller frees them) and their size. */
++bool aurora_take_screenshot(uint8_t** rgba, uint32_t* width, uint32_t* height);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index db89dda..0c269cb 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -390,6 +390,7 @@ void end_frame() noexcept {
+     } else {
+       Log.info("Skipping present; window not presentable");
+     }
++    webgpu::record_screenshot(encoder, post);
+     webgpu::gpu_prof::frame_end(encoder);
+     const wgpu::CommandBufferDescriptor cmdBufDescriptor{.label = "Redraw command buffer"};
+     const auto buffer = encoder.Finish(&cmdBufDescriptor);
+@@ -398,6 +399,7 @@ void end_frame() noexcept {
+       g_queue.Submit(1, &buffer);
+     }
+     webgpu::gpu_prof::after_submit();
++    webgpu::after_submit_screenshot();
+     if (canPresent && g_surface) {
+       ZoneScopedN("Present");
+       wgpu::ConvertibleStatus status = wgpu::Status::Error;
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 1f2bfa2..c27ce13 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -11,6 +11,8 @@
+ #include <string_view>
+ #include <utility>
+ #include <vector>
++#include <mutex>
++#include <cstring>
+ 
+ #include <aurora/aurora.h>
+ #include <aurora/webgpu.hpp>
+@@ -1115,6 +1117,142 @@ static wgpu::BackendType to_wgpu_backend(AuroraBackend backend) {
+   }
+ }
+ 
++// --- Screenshots ----------------------------------------------------------------------------------
++// The game image at render resolution (after FXAA, sharpening, colour and colour-blind correction,
++// without ImGui), read back once per request.
++static std::atomic_bool g_shotRequested = false;
++static std::mutex g_shotMutex;
++static std::vector<uint8_t> g_shotPixels;  // RGBA8, tightly packed
++static uint32_t g_shotWidth = 0;
++static uint32_t g_shotHeight = 0;
++static bool g_shotReady = false;
++static wgpu::Buffer g_shotBuffer;  // recorded this frame, mapped after the submit
++static uint32_t g_shotBufferWidth = 0;
++static uint32_t g_shotBufferHeight = 0;
++static uint32_t g_shotRowBytes = 0;
++static bool g_shotBgra = false;
++static TextureWithSampler g_shotTexture;
++static wgpu::Buffer g_shotUniformBuffer;
++
++void request_screenshot() noexcept { g_shotRequested.store(true, std::memory_order_release); }
++
++void record_screenshot(const wgpu::CommandEncoder& encoder, const PostSettings& post) {
++  if (g_shotBuffer || !g_shotRequested.exchange(false, std::memory_order_acq_rel)) {
++    return;
++  }
++  const auto& source =
++      post.aa == AURORA_POST_AA_FXAA && g_fxaaFrameBuffer.view ? g_fxaaFrameBuffer : present_source();
++  const uint32_t width = source.size.width;
++  const uint32_t height = source.size.height;
++  if (width == 0 || height == 0 || !g_PostFinalPipeline) {
++    return;
++  }
++  if (!g_shotTexture.view || g_shotTexture.size.width != width || g_shotTexture.size.height != height ||
++      g_shotTexture.format != source.format) {
++    g_shotTexture = create_render_texture(width, height, false);
++  }
++  if (!g_shotUniformBuffer) {
++    g_shotUniformBuffer = make_post_uniform_buffer("Screenshot Uniform Buffer");
++  }
++  // The final post pass at render resolution (an exact copy when every setting is neutral).
++  const auto uniform = post_uniforms(width, height, post);
++  g_queue.WriteBuffer(g_shotUniformBuffer, 0, &uniform, sizeof(uniform));
++  const auto bindGroup = post_bind_group(g_shotUniformBuffer, source);
++  const std::array attachments{
++      wgpu::RenderPassColorAttachment{
++          .view = g_shotTexture.view,
++          .loadOp = wgpu::LoadOp::Clear,
++          .storeOp = wgpu::StoreOp::Store,
++      },
++  };
++  const wgpu::RenderPassDescriptor renderPassDescriptor{
++      .label = "Screenshot render pass",
++      .colorAttachmentCount = attachments.size(),
++      .colorAttachments = attachments.data(),
++  };
++  const auto pass = encoder.BeginRenderPass(&renderPassDescriptor);
++  pass.SetPipeline(g_PostFinalPipeline);
++  pass.SetBindGroup(0, bindGroup, 0, nullptr);
++  pass.SetViewport(0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0.f, 1.f);
++  pass.Draw(3);
++  pass.End();
++
++  g_shotRowBytes = AURORA_ALIGN(width * 4, 256);
++  const wgpu::BufferDescriptor bufferDescriptor{
++      .label = "Screenshot readback buffer",
++      .usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead,
++      .size = static_cast<uint64_t>(g_shotRowBytes) * height,
++  };
++  g_shotBuffer = g_device.CreateBuffer(&bufferDescriptor);
++  g_shotBufferWidth = width;
++  g_shotBufferHeight = height;
++  g_shotBgra = source.format == wgpu::TextureFormat::BGRA8Unorm || source.format == wgpu::TextureFormat::BGRA8UnormSrgb;
++  const wgpu::TexelCopyTextureInfo src{.texture = g_shotTexture.texture};
++  const wgpu::TexelCopyBufferInfo dst{
++      .layout =
++          wgpu::TexelCopyBufferLayout{
++              .bytesPerRow = g_shotRowBytes,
++              .rowsPerImage = height,
++          },
++      .buffer = g_shotBuffer,
++  };
++  const wgpu::Extent3D extent{.width = width, .height = height, .depthOrArrayLayers = 1};
++  encoder.CopyTextureToBuffer(&src, &dst, &extent);
++}
++
++void after_submit_screenshot() {
++  if (!g_shotBuffer) {
++    return;
++  }
++  auto buffer = std::move(g_shotBuffer);
++  g_shotBuffer = {};
++  const uint32_t width = g_shotBufferWidth;
++  const uint32_t height = g_shotBufferHeight;
++  const uint32_t rowBytes = g_shotRowBytes;
++  const bool bgra = g_shotBgra;
++  const uint64_t size = static_cast<uint64_t>(rowBytes) * height;
++  buffer.MapAsync(wgpu::MapMode::Read, 0, size, wgpu::CallbackMode::AllowSpontaneous,
++                  [buffer, width, height, rowBytes, bgra, size](wgpu::MapAsyncStatus status, wgpu::StringView message) {
++                    if (status != wgpu::MapAsyncStatus::Success) {
++                      Log.warn("Screenshot readback failed: {}", message);
++                      return;
++                    }
++                    const auto* data = static_cast<const uint8_t*>(buffer.GetConstMappedRange(0, size));
++                    if (data != nullptr) {
++                      std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 4);
++                      for (uint32_t y = 0; y < height; ++y) {
++                        const uint8_t* row = data + static_cast<size_t>(y) * rowBytes;
++                        uint8_t* out = pixels.data() + static_cast<size_t>(y) * width * 4;
++                        for (uint32_t x = 0; x < width; ++x, row += 4, out += 4) {
++                          out[0] = bgra ? row[2] : row[0];
++                          out[1] = row[1];
++                          out[2] = bgra ? row[0] : row[2];
++                          out[3] = 255;
++                        }
++                      }
++                      std::lock_guard lock{g_shotMutex};
++                      g_shotPixels = std::move(pixels);
++                      g_shotWidth = width;
++                      g_shotHeight = height;
++                      g_shotReady = true;
++                    }
++                    buffer.Unmap();
++                  });
++}
++
++bool take_screenshot(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
++  std::lock_guard lock{g_shotMutex};
++  if (!g_shotReady) {
++    return false;
++  }
++  g_shotReady = false;
++  rgba = std::move(g_shotPixels);
++  g_shotPixels = {};
++  width = g_shotWidth;
++  height = g_shotHeight;
++  return true;
++}
++
+ static void release_surface_locked() noexcept { g_surface = {}; }
+ 
+ static bool create_surface() {
+@@ -1574,3 +1712,23 @@ void aurora_enable_vsync(const bool enabled) {
+       aurora::webgpu::select_present_mode(aurora::webgpu::g_surfaceCapabilities);
+   aurora::window::push_custom_event(aurora::window::CustomEvent::RefreshSurface);
+ }
++
++void aurora_request_screenshot() { aurora::webgpu::request_screenshot(); }
++
++bool aurora_take_screenshot(uint8_t** rgba, uint32_t* width, uint32_t* height) {
++  std::vector<uint8_t> pixels;
++  uint32_t w = 0;
++  uint32_t h = 0;
++  if (!aurora::webgpu::take_screenshot(pixels, w, h) || pixels.empty()) {
++    return false;
++  }
++  auto* out = static_cast<uint8_t*>(std::malloc(pixels.size()));
++  if (out == nullptr) {
++    return false;
++  }
++  std::memcpy(out, pixels.data(), pixels.size());
++  *rgba = out;
++  *width = w;
++  *height = h;
++  return true;
++}
+diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index 87d2f93..9e5bb30 100644
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -7,6 +7,7 @@
+ 
+ #include <array>
+ #include <cstdint>
++#include <vector>
+ 
+ struct SDL_Window;
+ 
+@@ -100,6 +101,12 @@ wgpu::BindGroup post_final_bind_group(const TextureWithSampler& source, const Po
+ void draw_clear(const wgpu::RenderPassEncoder& pass, bool clearColor, bool clearAlpha, bool clearDepth,
+                 const Vec4<float>& clearColorValue, float clearDepthValue);
+ 
++// Screenshots: requested from any thread; recorded and mapped on the render worker.
++void request_screenshot() noexcept;
++void record_screenshot(const wgpu::CommandEncoder& encoder, const PostSettings& post);
++void after_submit_screenshot();
++bool take_screenshot(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height);
++
+ size_t load_from_cache(void const* key, size_t keySize, void* value, size_t valueSize, void* userdata);
+ void store_to_cache(void const* key, size_t keySize, void const* value, size_t valueSize, void* userdata);
+ void cache_prune();

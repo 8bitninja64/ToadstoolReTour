@@ -3,7 +3,7 @@ param([string]$Name, [string]$Plan, [int]$Wait = 40, [string]$Env = "")
 # window captures. Isolated like scripted_run.ps1 (build/runs/<Name>, own APPDATA with a copy of your save,
 # settings and caches); the window is 960x540 and topmost so the keys and captures reach it.
 #   -Plan "8:down:TAB,12:shot:ff,12.5:up:TAB,15:tap:F1,17:shot:menu"   (seconds:action:arg)
-#   actions: down/up/tap <key name: TAB F1 ESCAPE RETURN SPACE UP DOWN LEFT RIGHT BACK>, shot <file name>
+#   actions: down/up/tap <key name: TAB F1 ESCAPE RETURN SPACE UP DOWN LEFT RIGHT BACK F12>, shot <file name>
 #   -Env "K=V|K2=V2" (| separated, so MGTT_SET values can hold ;)
 $proj = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $root = Join-Path $proj "build\runs\$Name"
@@ -35,7 +35,7 @@ function Send-Key([string]$key, [bool]$down) {
   $flags = [uint32]$(if ($down) { 0 } else { 2 }); if ($v -ge 0x25 -and $v -le 0x28) { $flags = $flags -bor 1 }  # arrows: extended
   [WK]::keybd_event($v, $scan, $flags, [UIntPtr]::Zero)
 }
-$vk = @{ TAB = 0x09; F1 = 0x70; ESCAPE = 0x1B; RETURN = 0x0D; SPACE = 0x20; UP = 0x26; DOWN = 0x28; LEFT = 0x25; RIGHT = 0x27; BACK = 0x08 }
+$vk = @{ TAB = 0x09; F1 = 0x70; ESCAPE = 0x1B; RETURN = 0x0D; SPACE = 0x20; UP = 0x26; DOWN = 0x28; LEFT = 0x25; RIGHT = 0x27; BACK = 0x08; F12 = 0x7B }
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = "$proj\build\windows-clang\ToadstoolReTour.exe"
 $psi.Arguments = "--disc `"$proj\Mario Golf - Toadstool Tour (USA).rvz`""

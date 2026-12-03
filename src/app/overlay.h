@@ -26,6 +26,8 @@ void padInput(const unsigned short buttons[4], const signed char stickX[4], cons
 bool isCapturingKey();  // the Controls tab waits for a key (Esc must not close the menu)
 bool wantsEscape();     // a key capture or a popup takes Esc (it must not toggle the menu)
 void toggle();
+void notify(const std::string& text, double seconds = 3.0);  // a short notice in the bottom-right corner
+std::string screenshotFolder();  // <user data>/Screenshots (F12)
 void close();
 
 // Draw for this frame (call between aurora_begin_frame and aurora_end_frame).
