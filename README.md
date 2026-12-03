@@ -16,6 +16,8 @@ See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md
   Disc, Update.
 - **F12**: screenshot of the game image at its rendered resolution, saved to the Screenshots folder in the
   user data folder (next to settings.ini).
+- **F9**: hide or show the in-match HUD (photo mode). F1 > Display also places the HUD at the screen edges and
+  sets its size.
 - **Tab** (or right stick click): fast-forward while held (2-8x, or toggle; F1 > Game).
 - **Alt+Enter / F11**: fullscreen.
 - Modern features done and planned: [docs/MODERN_FEATURES.md](docs/MODERN_FEATURES.md).

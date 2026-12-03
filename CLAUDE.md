@@ -111,6 +111,12 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   force_anisotropy -> GX_ANISO_4 (Aurora maps it to the anisotropy level), lod_bias added to the s2.5 field (live).
   t.mode0/m_bpShadow keep the game's value. MGTT_TEXF_AB=<n>: rewrite on/off every n bridge frames (in-process A/B).
   scripted_run.ps1 -Set "k=v,k=v" appends settings to MGTT_SET.
+- HUD placement (hud = edges, hud_scale, hide_hud/F9): Bridge::draw records in-match 2D draws (not offscreen, not
+  menus; only when a setting moves something) with byte range + NDC box (ndcBox); commitHud (first thing in endFrame)
+  groups them and inserts 33-byte projection blocks into m_out (offsets after the first insert shift: frame
+  interpolation must record offsets after commitHud). Kept: full-screen, world-anchored (points from the 8001EBAC
+  hook, widescreen::notePoint), small-copy, scissored, no-3D, no-world-point and tall-menu frames. MGTT_HUD_LOG=<n>[,<from>],
+  MGTT_HUD_GAP/DEAD/RAMP/WIDE/TALL. The power-meter golfer icon overlaps the club panel: see the bar/moving rules.
 - Texture preloading (BP 0x60-0x63) is modelled in the bridge (TMEM copy; MGTT_GX_PRELOADLOG=1, MGTT_GX_NOPRELOAD=1).
 - Scripted test runs: tools/dev/scripted_run.ps1 (isolated APPDATA + working dir, side by side) and
   tools/dev/contact_sheet.py. Host features (F1 menu, Tab fast-forward) with real keys and window captures:
