@@ -57,6 +57,9 @@ struct Settings {
   bool dumpTextures = false;  // write the game's textures out (for pack makers)
   // Controls
   ButtonGlyphs buttonGlyphs = ButtonGlyphs::Auto;
+  // Discord Rich Presence (local Discord app only; off by default, no application id shipped)
+  bool discordPresence = false;
+  std::string discordClientId;  // the player's own Discord application id (17..20 digits)
   // Audio
   int volume = 100;  // percent
   bool mute = false;

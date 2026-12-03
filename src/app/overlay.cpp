@@ -1,5 +1,6 @@
 #include "overlay.h"
 
+#include "discord_presence.h"
 #include "pad_glyphs.h"
 
 #include "hw.h"
@@ -619,6 +620,26 @@ bool drawGame(settings::Settings& st) {
   ImGui::TextWrapped("Opens everything you would otherwise earn in Tournaments and Character Matches. "
                      "The game saves it to your memory card at its next autosave, so switching this off "
                      "later does not lock things again.");
+  subHeader("Discord");
+  changed |= ImGui::Checkbox("Show what you are playing in Discord", &st.discordPresence);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Rich Presence: 'In the menus' or 'On the course' with the time played. Talks only to the "
+                      "Discord app on this computer.");
+  static char idBuf[24];
+  static bool idEditing = false;
+  if (!idEditing) snprintf(idBuf, sizeof(idBuf), "%s", st.discordClientId.c_str());
+  ImGui::InputText("Application ID", idBuf, sizeof(idBuf), ImGuiInputTextFlags_CharsDecimal);
+  idEditing = ImGui::IsItemActive();
+  if (ImGui::IsItemDeactivatedAfterEdit()) {
+    st.discordClientId = idBuf;
+    changed = true;
+  }
+  ImGui::TextDisabled("Status: %s", discord::status().c_str());
+  ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+  ImGui::TextWrapped("Discord shows the name of the application whose ID you enter. Create your own at "
+                     "discord.com/developers (for example named \"Toadstool ReTour\") and paste its "
+                     "Application ID here. No ID ships with the game.");
+  ImGui::PopStyleColor();
   return changed;
 }
 

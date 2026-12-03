@@ -110,6 +110,8 @@ static void applySetting(const std::string& key, const std::string& v) {
   else if (key == "window_width") s.windowWidth = atoi(v.c_str());
   else if (key == "window_height") s.windowHeight = atoi(v.c_str());
   else if (key == "button_glyphs") s.buttonGlyphs = parseButtonGlyphs(v);
+  else if (key == "discord_presence") s.discordPresence = parseBool(v);
+  else if (key == "discord_client_id") s.discordClientId = v;
   else if (key == "volume") s.volume = atoi(v.c_str());
   else if (key == "mute") s.mute = parseBool(v);
   else LOG_WARN("settings: unknown key '%s'", key.c_str());
@@ -226,6 +228,11 @@ void save() {
       << "\n[controls]\n"
       << "button_glyphs = " << buttonGlyphsName(s.buttonGlyphs)
       << "   # menu button prompts: auto (the device used last) | xbox | playstation | nintendo | gamecube | keyboard\n"
+      << "\n[discord]\n"
+      << "discord_presence = " << (s.discordPresence ? "on" : "off")
+      << "   # show 'In the menus' / 'On the course' in Discord (talks only to the Discord app on this computer)\n"
+      << "discord_client_id = " << s.discordClientId
+      << "   # your own Discord application's id (discord.com/developers); none by default\n"
       << "\n[audio]\n"
       << "volume = " << s.volume << "   # percent\n"
       << "mute = " << (s.mute ? "on" : "off") << "\n";

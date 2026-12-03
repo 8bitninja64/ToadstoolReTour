@@ -11,6 +11,7 @@
 #include "screenshot.h"
 #include "overlay.h"
 #include "pad_glyphs.h"
+#include "discord_presence.h"
 #include "test_pad.h"
 #include "pad_input.h"
 #include "guest_sched.h"
@@ -672,6 +673,7 @@ int main(int argc, char** argv) {
   }
   overlay::init({setFullscreen, applyDisplay, applyGraphics, setVolume, requestQuit, restartGame, chooseDisc});
   if (st.updateCheck && !getenv("MGTT_NO_UPDATE_CHECK")) update::checkStart();
+  discord::start();  // idle unless discord_presence is on with an application id
   if (getenv("MGTT_TOPMOST")) SDL_SetWindowAlwaysOnTop(aurora_get_window(), true);  // for screenshots
   // Aurora's GX state defaults; the game's own GXInit stream then sets everything it uses.
   static uint8_t auroraFifo[0x40000];
@@ -869,6 +871,7 @@ int main(int argc, char** argv) {
     }
     if (++frames % 600 == 0) LOG_INFO("presented %llu frames", (unsigned long long)frames);
     // Match start/end in the log (test runs check that scripted input reached live play).
+    discord::update(widescreen::inMatch());
     static bool wasInMatch = false;
     if (bool m = widescreen::inMatch(); m != wasInMatch) {
       wasInMatch = m;
@@ -879,6 +882,7 @@ int main(int argc, char** argv) {
   gxbridge::shutdown();
   closeAudio();
   aurora_shutdown();
+  discord::shutdown();
   // The game's threads are still running: returning would destroy the runtime's globals (the guest
   // thread list ...) under them, and a thread that then looks itself up aborts the process.
   fflush(nullptr);
