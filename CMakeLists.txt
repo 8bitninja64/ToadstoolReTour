@@ -112,6 +112,16 @@ endif()
 target_link_libraries(mgtt PRIVATE mgtt_gx mgtt_runtime aurora::main PNG::PNG)  # PNG: F12 screenshots
 target_include_directories(mgtt PRIVATE extern/aurora/lib)
 set_target_properties(mgtt PROPERTIES OUTPUT_NAME "ToadstoolReTour")
+# Shader fingerprint (tools/cmake/shader_fingerprint.cmake): the shader caches are cleared only when it changes.
+file(GLOB_RECURSE MGTT_AURORA_SHADER_SOURCES CONFIGURE_DEPENDS extern/aurora/lib/gx/*.cpp extern/aurora/lib/gx/*.hpp
+     extern/aurora/lib/gfx/*.cpp extern/aurora/lib/gfx/*.hpp extern/aurora/lib/webgpu/*.cpp extern/aurora/lib/webgpu/*.hpp)
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gen/shader_fingerprint.h"
+  COMMAND "${CMAKE_COMMAND}" -DAURORA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/extern/aurora"
+          -DOUT="${CMAKE_CURRENT_BINARY_DIR}/gen/shader_fingerprint.h" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/shader_fingerprint.cmake"
+  DEPENDS ${MGTT_AURORA_SHADER_SOURCES} "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/shader_fingerprint.cmake"
+  COMMENT "Shader fingerprint")
+target_sources(mgtt PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen/shader_fingerprint.h")
+target_include_directories(mgtt PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen")
 if (NOT WIN32)
   target_sources(mgtt PRIVATE src/app/first_start.cpp)
 endif()

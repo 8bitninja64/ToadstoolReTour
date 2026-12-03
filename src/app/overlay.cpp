@@ -548,6 +548,11 @@ bool drawDisplay(settings::Settings& st) {
       ImGui::SetTooltip("Negative = sharper distant textures (can shimmer), positive = softer.\n"
                         "Mipmapped 3D textures only; applies immediately.");
   }
+  changed |= ImGui::Checkbox("Smooth shader compilation", &st.smoothShaders);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("The first time a new effect or object needs a shader (after an update, or the first visit\n"
+                      "of a course), it is built in the background and appears a few frames late, instead of\n"
+                      "the game pausing until it is ready. Shaders are kept between sessions. Applies immediately.");
   changed |= ImGui::Checkbox("Full-resolution screen effects", &st.hqEffects);
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("The game's screen-capture effects (such as the glass-shatter camera change) use the\n"

@@ -2059,8 +2059,10 @@ void Bridge::endFrame() {
   // is ready) the jersey number/collar panels of players never appeared. MGTT_DRAWS_ASYNC=1 restores it.
   static const bool async = getenv("MGTT_DRAWS_ASYNC") != nullptr;
   if (!async) {
+    // 1: wait for a pipeline still compiling. Smooth shaders (default): wait at most 4 ms, then skip the draw
+    // until it is ready (Aurora still waits in render-to-texture passes, whose result may be kept).
     aurora(GX_AURORA_SET_DRAWS_BLOCKING);
-    put8(1);
+    put8(settings::get().smoothShaders ? 4 : 1);
   }
   // Aurora has consumed the previous frame (pipelined) or this one (lockstep): the buffers only those
   // frames used can be reused.

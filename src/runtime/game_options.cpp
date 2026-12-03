@@ -6,6 +6,8 @@
 #include "game_options.h"
 
 #include "ctx.h"
+#include "guest_sched.h"
+#include "hle.h"
 #include "hw.h"
 #include "log.h"
 #include "pad_input.h"
@@ -98,3 +100,41 @@ void retrace() {
 }
 
 }  // namespace game
+
+// queue_top (0x800203F0) of the game's 8-slot queues of 12-byte entries (free slots at +0x60, head index at
+// +0x62): copies the head entry to r3. The frame flow: the PE token interrupt (0x8001F724) moves the next
+// rendered frame from the render queue (0x80240E74) to the display queue (0x80240ED8), or defers that move
+// to the post-retrace callback (0x8001FAEC, which runs it via 0x8001F670 at its end); the draw-done interrupt
+// (0x8001F79C) counts the frame (count at r13-0x7BB0). The post-retrace callback reads the display queue's
+// head whenever the count is above zero. On hardware the frame is in the display queue by then; with render
+// stalls of seconds (first-time shader compiles) the count can be ahead of it, and the original OSPanics
+// ("queue_top: queue empty", seen at boot and on the first hole). For that caller, an empty display queue
+// now runs the game's own move (0x8001F670) at once when the render queue holds a frame; with no frame
+// anywhere the count is wrong and is reset. Otherwise empty reads as "not due yet" (words 0 and 1 =
+// 0x7FFFFFFF: the callback skips that retrace instead of popping, which would panic "queue underflow").
+HLE(FrameQueueTop) {
+  constexpr uint32_t kRender = 0x80240E74, kDisplay = 0x80240ED8, kRetraceCaller = 0x8001FB1C;
+  const uint32_t dst = c.r[3], q = c.r[4];
+  if (guest::rd16(q + 0x60) == 8 && q == kDisplay && c.lr == kRetraceCaller) {
+    static int logged = 0;
+    const bool rendered = guest::rd16(kRender + 0x60) != 8;
+    if (logged++ < 5)
+      LOG_WARN("display queue empty with frames counted (%u); %s", guest::rd32(c.r[13] - 0x7BB0),
+               rendered ? "moving the rendered frame now" : "no frame queued: count reset");
+    if (rendered) sched::callGuest(c, 0x8001F670);
+    else guest::wr32(c.r[13] - 0x7BB0, 0);
+  }
+  if (guest::rd16(q + 0x60) == 8) {
+    guest::wr32(dst, 0x7FFFFFFF);
+    guest::wr32(dst + 4, 0x7FFFFFFF);
+    guest::wr32(dst + 8, 0);
+    c.r[5] = 0x7FFFFFFF, c.r[6] = 0x7FFFFFFF, c.r[7] = 0;
+    return;
+  }
+  const uint32_t src = q + guest::rd16(q + 0x62) * 12;
+  for (int k = 0; k < 3; k++) {
+    const uint32_t w = guest::rd32(src + 4 * k);
+    guest::wr32(dst + 4 * k, w);
+    c.r[5 + k] = w;  // the original leaves the entry in r5-r7
+  }
+}

@@ -76,3 +76,6 @@ CARDSetStatusAsync
 !0x8001EBAC = WideScreenPoint
 # Field of view (src/runtime/hle_widescreen.cpp): the main camera's fovY scaled just before CameraApply builds its projection
 ?0x800179F0 = CameraFov
+# Frame queue (src/runtime/game_options.cpp): queue_top of the game's 8-slot display queues, without the
+# OSPanic on an empty queue a seconds-long render stall (first-time shader compiles) could reach.
+0x800203F0 = FrameQueueTop

@@ -83,6 +83,7 @@ static void applySetting(const std::string& key, const std::string& v) {
   else if (key == "fov") s.fov = (uint32_t)atoi(v.c_str());
   else if (key == "menu_max_aspect") s.menuMaxAspect = (float)atof(v.c_str());
   else if (key == "hq_effects") s.hqEffects = parseBool(v);
+  else if (key == "shader_compile") s.smoothShaders = v != "exact";
   else if (key == "fullscreen") s.fullscreen = parseBool(v);
   else if (key == "vsync") s.vsync = parseBool(v);
   else if (key == "frame_interpolation") s.frameInterp = v == "auto" ? 1u : (uint32_t)atoi(v.c_str());
@@ -216,6 +217,7 @@ void save() {
       << "wide_camera = " << (s.wideCamera ? "on" : "off") << "   # widescreen: the game's camera sees the whole wide view (no objects popping in at the sides)\n"
       << "fov = " << s.fov << "   # in-match field of view, 80..130 (% of the game's own; the game's camera and culling follow it)\n"
       << "menu_max_aspect = " << s.menuMaxAspect << "   # stretched menus are pillarboxed beyond this aspect (1.78 = 16:9, 2.37 = 21:9; 0 = fill any screen)\n"
+      << "shader_compile = " << (s.smoothShaders ? "smooth" : "exact") << "   # first-time shaders: smooth (a new effect may appear a few frames late, no hitch) | exact (the frame waits for it)\n"
       << "hq_effects = " << (s.hqEffects ? "on" : "off") << "   # the game's screen-capture effects at full resolution (on) or the original half resolution (off)\n"
       << "fullscreen = " << (s.fullscreen ? "on" : "off") << "   # Alt+Enter / F11 toggles\n"
       << "vsync = " << (s.vsync ? "on" : "off") << "\n"

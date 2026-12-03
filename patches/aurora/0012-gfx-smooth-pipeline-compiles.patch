@@ -1,0 +1,144 @@
+Pipeline compiles: several workers, bounded draw waits, slow-compile log.
+
+On D3D11 (FXC) a pipeline takes 50-170 ms to build. With one compile worker the startup warmup of the
+persistent cache took minutes, and draws that wait for their pipeline froze the game for up to seconds
+when a scene brings several new ones (course fly-bys, shots, effects).
+
+- std::clamp(cores / 3, 1, 4) compile workers (AURORA_PIPELINE_THREADS overrides).
+- GX_AURORA_SET_DRAWS_BLOCKING's u8: N > 1 waits at most N ms for a compiling pipeline, then the draw is
+  skipped until it is ready (render-to-texture passes always wait: their result may be kept).
+- AURORA_PIPELOG=1 logs compiles over 20 ms and draw waits over 5 ms.
+diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
+diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
+--- a/lib/gfx/pipeline_cache.cpp
++++ b/lib/gfx/pipeline_cache.cpp
+@@ -5,6 +5,7 @@
+ #include "resources.hpp"
+ #include "hash.hpp"
+ #include "../gx/pipeline.hpp"
++#include "recording.hpp"
+ #include "../io.hpp"
+ #ifdef AURORA_ENABLE_RMLUI
+ #include "../rmlui/pipeline.hpp"
+@@ -14,6 +15,7 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <chrono>
+ #include <condition_variable>
+ #include <deque>
+ #include <filesystem>
+@@ -80,7 +82,9 @@
+ #else
+ constexpr size_t BuildPipelinesPerFrame = 1;
+ #endif
+-static std::thread g_pipelineThread;
++static std::vector<std::thread> g_pipelineThreads;
++// Longest wait of a blocking request in ms (0 = until compiled); set around GX lookups (find_pipeline).
++static thread_local uint32_t t_blockTimeoutMs = 0;
+ static std::atomic_bool g_pipelineThreadEnd = false;
+ static std::condition_variable g_pipelineQueueCv;
+ static std::condition_variable g_pipelineReadyCv;
+@@ -519,8 +523,16 @@
+   }
+ 
+   if (blocking && !pipelineReady) {
++    const auto tmpT0 = std::chrono::steady_clock::now(); // AURORA_PIPELOG
+     std::unique_lock lock{g_pipelineMutex};
+-    g_pipelineReadyCv.wait(lock, [=] { return g_pipelines.contains(runtimeKey) || g_pipelineThreadEnd; });
++    const auto ready = [=] { return g_pipelines.contains(runtimeKey) || g_pipelineThreadEnd; };
++    if (t_blockTimeoutMs == 0) {
++      g_pipelineReadyCv.wait(lock, ready);
++    } else {
++      g_pipelineReadyCv.wait_for(lock, std::chrono::milliseconds(t_blockTimeoutMs), ready);
++    }
++    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tmpT0).count(); static int n = 0;
++    if (getenv("AURORA_PIPELOG") && ms > 5 && n++ < 400) Log.info("draw waited {:.1f} ms for its pipeline (queue {} background {})", ms, g_pipelineQueue.size(), g_backgroundPipelineQueue.size());
+   }
+   return runtimeKey;
+ }
+@@ -981,7 +993,16 @@
+       pending = std::move(source.front());
+       source.pop_front();
+     }
++    const auto tmpT0 = std::chrono::steady_clock::now(); // AURORA_PIPELOG
+     auto result = pending.create();
++    {  // AURORA_PIPELOG=1: compiles over 20 ms (and, below, draw waits over 5 ms)
++      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tmpT0).count();
++      static std::atomic<int> n{0}, tot{0};
++      tot++;
++      if (getenv("AURORA_PIPELOG") && ms > 20 && n++ < 400)
++        Log.info("pipeline compile {:.1f} ms (#{}, queue {} background {})", ms, tot.load(), g_pipelineQueue.size(),
++                 g_backgroundPipelineQueue.size());
++    }
+     const auto pipelineCount = result.pipeline_count();
+     {
+       std::lock_guard lock{g_pipelineMutex};
+@@ -1095,8 +1116,13 @@
+ 
+ PipelineRef find_pipeline(const gx::PipelineConfig& config, const RenderTargetLayout& layout, bool blocking) {
+   remember_pipeline_config(ShaderType::GX, config, current_frame(), true);
+-  return resolve_pipeline(ShaderType::GX, config, layout,
+-                          blocking ? PipelinePriority::Blocking : PipelinePriority::Normal);
++  // Bounded wait (drawsBlockMs): a pipeline that is not ready by then is skipped this draw and keeps compiling
++  // at the front of the queue. Render-to-texture passes always wait: their result may be kept.
++  t_blockTimeoutMs = blocking && !is_offscreen() ? gx::g_gxState.drawsBlockMs : 0;
++  const auto ref = resolve_pipeline(ShaderType::GX, config, layout,
++                                    blocking ? PipelinePriority::Blocking : PipelinePriority::Normal);
++  t_blockTimeoutMs = 0;
++  return ref;
+ }
+ 
+ #ifdef AURORA_ENABLE_RMLUI
+@@ -1146,7 +1172,13 @@
+     g_hasPipelineThread = false;
+   } else {
+     g_hasPipelineThread = true;
+-    g_pipelineThread = std::thread(pipeline_worker);
++    // Several compile workers: the startup warmup of the persistent cache (every pipeline seen before) is
++    // done in seconds instead of minutes on D3D11 (FXC: 50-170 ms per pipeline). AURORA_PIPELINE_THREADS
++    // overrides (tests).
++    const char* nEnv = getenv("AURORA_PIPELINE_THREADS");
++    const int cores = static_cast<int>(std::thread::hardware_concurrency());
++    const int n = nEnv ? std::clamp(atoi(nEnv), 1, 16) : std::clamp(cores / 3, 1, 4);
++    for (int i = 0; i < n; i++) g_pipelineThreads.emplace_back(pipeline_worker);
+   }
+ 
+   const size_t loadedCount = load_pipeline_cache();
+@@ -1165,7 +1197,8 @@
+     g_pipelineThreadEnd = true;
+     g_pipelineQueueCv.notify_all();
+     g_pipelineReadyCv.notify_all();
+-    g_pipelineThread.join();
++    for (auto& t : g_pipelineThreads) t.join();
++    g_pipelineThreads.clear();
+   }
+   g_hasPipelineThread = false;
+ 
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -681,7 +681,11 @@
+       g_gxState.dirty |= DirtyPipeline;
+     }
+   } else if (subCmd == GX_AURORA_SET_DRAWS_BLOCKING) {
+-    const bool blocking = reader.read<u8>() != 0;
++    // The u8: 0 = do not wait for compiling pipelines (skip the draw), 1 = wait, N > 1 = wait at most N ms
++    // outside render-to-texture passes, then skip the draw until it is ready.
++    const u8 mode = reader.read<u8>();
++    const bool blocking = mode != 0;
++    g_gxState.drawsBlockMs = mode > 1 ? mode : 0;
+     if (g_gxState.drawsBlocking != blocking) {
+       g_gxState.drawsBlocking = blocking;
+       g_gxState.dirty |= DirtyPipeline;
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -416,6 +416,7 @@
+ 
+   // Cache state
+   bool drawsBlocking = false;
++  u8 drawsBlockMs = 0; // > 0: wait at most this long (outside offscreen passes)
+   std::array<gfx::TextureBind, MaxTextures> textures;
+   u16 lastVtxSize = 0;
+   GXVtxFmt lastVtxFmt = GX_MAX_VTXFMT;

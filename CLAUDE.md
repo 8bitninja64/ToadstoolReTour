@@ -135,6 +135,19 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
 - Discord presence (discord_presence.cpp, opt-in, user's own client id): local IPC only. Tests: never a real
   Discord; MGTT_DISCORD_IPC=\\.\pipe\<name> + `python -I tools/dev/fake_discord_ipc.py --name <name> --log x.jsonl`.
 - Texture preloading (BP 0x60-0x63) is modelled in the bridge (TMEM copy; MGTT_GX_PRELOADLOG=1, MGTT_GX_NOPRELOAD=1).
+- Shader compiles (the main cause of hitches): D3D11 (the Windows default: D3D12/Vulkan present slowly on
+  Optimus) builds a pipeline in 50-170 ms. The caches (pipeline_cache.db, dawn_cache.db) are cleared only when
+  MGTT_SHADER_FINGERPRINT changes (build/<dir>/gen/shader_fingerprint.h, MD5 of Aurora lib/gx, lib/gfx,
+  lib/webgpu; tools/cmake/shader_fingerprint.cmake), not on every exe change. Patch 0012: cores/3 (1-4)
+  compile workers warm the cache at boot; shader_compile = smooth (default) waits at most 4 ms then skips the
+  draw until ready (render-to-texture passes always wait), exact = the old full wait. AURORA_PIPELOG=1 logs slow
+  compiles/waits; AURORA_PIPELINE_THREADS=n. Measure with MGTT_PERF=1 (pacing per second). Warm-cache tests: run
+  twice with the SAME exe (a runtime-only rebuild keeps the fingerprint); scripted_run/window_keys copy the
+  SQLite -wal/-shm files too (killed runs leave the cache there).
+- Frame queues (game_options.cpp FrameQueueTop, hooks.txt 0x800203F0): with render stalls of seconds the
+  post-retrace callback (0x8001FAEC) found its display queue (0x80240ED8) empty while the draw-done count
+  (r13-0x7BB0) was ahead: OSPanic "queue_top: queue empty" (boot / first hole on cold caches). The hook runs
+  the game's own move (0x8001F670) from the render queue (0x80240E74) at once, or resets the count.
 - Screen-capture overlays (widescreen, in a match): draws sampling a full-screen EFB copy (CopyRecord.screen,
   same size as the copy) are stretched (shatter, photo cards at camera cuts, hole-out photo, crossfades); in such
   frames full-screen 2D stretches too (m_frameCapture). Star iris: a compare-off texture forming top + bottom

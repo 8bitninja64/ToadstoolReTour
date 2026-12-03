@@ -11,7 +11,7 @@ if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -For
 New-Item -ItemType Directory -Force "$root\build\shots", "$root\appdata\Toadstool ReTour\USA" | Out-Null
 $card = "$env:APPDATA\Toadstool ReTour\USA\Card A"
 if (Test-Path -LiteralPath $card) { Copy-Item -Recurse -LiteralPath $card "$root\appdata\Toadstool ReTour\USA\Card A" }
-foreach ($f in 'settings.ini', 'dawn_cache.db', 'pipeline_cache.db', 'shader_cache.stamp') {
+foreach ($f in 'settings.ini', 'dawn_cache.db', 'dawn_cache.db-wal', 'dawn_cache.db-shm', 'pipeline_cache.db', 'pipeline_cache.db-wal', 'pipeline_cache.db-shm', 'shader_cache.stamp') {
   $src = "$env:APPDATA\Toadstool ReTour\$f"
   if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src "$root\appdata\Toadstool ReTour\$f" }
 }

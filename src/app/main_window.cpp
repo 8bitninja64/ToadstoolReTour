@@ -55,6 +55,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+
+#include "shader_fingerprint.h"
 #include <string>
 #include <thread>
 #include <vector>
@@ -629,21 +631,14 @@ static void rememberDisc(const std::string& path) {
 }
 
 // Aurora's persistent shader caches (pipeline_cache.db, dawn_cache.db) do not notice when the
-// shader generator changes, so a new build could keep using shaders from an older one (players
-// lost helmets and jersey panels that way). Clear them whenever this executable changes.
+// shader generator changes, so a new build could keep using shaders from an older one. They are
+// cleared when Aurora's shader/pipeline sources change (MGTT_SHADER_FINGERPRINT, an MD5 of lib/gx,
+// lib/gfx and lib/webgpu made at build time), not on every rebuild: each clear costs the player a
+// session of first-time shader compiles (50-170 ms each on D3D11, the stutter in fly-bys and shots).
 static void invalidateShaderCachesOnUpdate(const std::string& dir) {
   namespace fs = std::filesystem;
   std::error_code ec;
-#ifdef _WIN32
-  wchar_t exe[MAX_PATH];
-  GetModuleFileNameW(nullptr, exe, MAX_PATH);
-  fs::path self(exe);
-#else
-  fs::path self = fs::read_symlink("/proc/self/exe", ec);
-#endif
-  auto size = fs::file_size(self, ec);
-  auto time = fs::last_write_time(self, ec).time_since_epoch().count();
-  std::string stamp = std::to_string(size) + ":" + std::to_string(time);
+  std::string stamp = "shaders:" MGTT_SHADER_FINGERPRINT;
   fs::path stampFile = fs::u8path(dir) / "shader_cache.stamp";
   std::string old;
   if (FILE* f = fopen(stampFile.string().c_str(), "rb")) {
