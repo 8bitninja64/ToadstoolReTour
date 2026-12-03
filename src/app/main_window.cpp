@@ -10,6 +10,8 @@
 #include "frame_shot.h"
 #include "screenshot.h"
 #include "overlay.h"
+#include "pad_glyphs.h"
+#include "test_pad.h"
 #include "pad_input.h"
 #include "guest_sched.h"
 #include "disc.h"
@@ -125,6 +127,8 @@ static void initAudio() {
 static bool g_padFastForward = false;  // a gamepad's right stick click is held (fast-forward)
 
 static void pollPads() {
+  testpad::poll();
+  glyphs::pollGamepads();  // the device used last picks the menu's button prompts
   PADStatus st[PAD_MAX_CONTROLLERS] = {};
   PADRead(st);
   padinput::Pad pads[padinput::kPorts];
@@ -675,6 +679,7 @@ int main(int argc, char** argv) {
   setDefaultKeys();
   PADInit();
   PADSetKeyboardActive(0, TRUE);
+  testpad::init();
 
   if (getenv("MGTT_AURORA_BENCH")) {  // bare Aurora loop timing, no game
     auto t0 = std::chrono::steady_clock::now();
@@ -710,6 +715,7 @@ int main(int argc, char** argv) {
     const AuroraEvent* event = aurora_update();
     while (event && event->type != AURORA_NONE) {
       if (event->type == AURORA_EXIT) exiting = true;
+      if (event->type == AURORA_SDL_EVENT && event->sdl.type == SDL_EVENT_KEY_DOWN) glyphs::noteKeyboard();
       // F12: screenshot of the game image (screenshot.cpp). From the key event, so a short press is
       // not missed while a frame takes long (the keyboard state only shows keys held at poll time).
       if (event->type == AURORA_SDL_EVENT && event->sdl.type == SDL_EVENT_KEY_DOWN && !event->sdl.key.repeat &&

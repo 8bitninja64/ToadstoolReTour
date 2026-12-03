@@ -89,7 +89,7 @@ foreach(_t mgtt_runtime mgtt_gx)
   target_compile_options(${_t} PRIVATE $<$<CXX_COMPILER_FRONTEND_VARIANT:MSVC>:/Ob2>)
 endforeach()
 add_executable(mgtt src/app/main_window.cpp src/app/overlay.cpp src/app/frame_shot.cpp src/app/update_check.cpp
-                    src/app/screenshot.cpp)
+                    src/app/screenshot.cpp src/app/pad_glyphs.cpp src/app/test_pad.cpp)
 # The version the updater compares with the latest GitHub release (CI passes the release tag).
 set(_mgtt_version "dev")
 if (DEFINED ENV{MGTT_VERSION} AND NOT "$ENV{MGTT_VERSION}" STREQUAL "")

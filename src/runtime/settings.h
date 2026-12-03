@@ -14,6 +14,8 @@ enum class Hud2D { Centered, Stretched, Edges };
 enum class Downscale { Auto, Bilinear, Area, Bicubic };
 enum class PostAA { Off, Fxaa };
 enum class Colorblind { Off, Protan, Deutan, Tritan };
+// Button prompts in the F1 menu: Auto follows the device used last (keyboard or the gamepad's type).
+enum class ButtonGlyphs { Auto, Xbox, PlayStation, Nintendo, GameCube, Keyboard };
 
 struct Settings {
   std::string disc;  // path of the user's disc image (remembered after the first pick)
@@ -53,6 +55,8 @@ struct Settings {
   bool showFps = false;
   bool texturePacks = true;   // load Dolphin-format packs from <user data>/Textures/GFTE01
   bool dumpTextures = false;  // write the game's textures out (for pack makers)
+  // Controls
+  ButtonGlyphs buttonGlyphs = ButtonGlyphs::Auto;
   // Audio
   int volume = 100;  // percent
   bool mute = false;
@@ -63,6 +67,7 @@ void load(const std::string& path);  // creates the file with defaults when miss
 void save();
 const char* downscaleName(Downscale d);
 const char* colorblindName(Colorblind c);
+const char* buttonGlyphsName(ButtonGlyphs g);
 const std::string& path();
 
 // Aspect ratio (width / height) of the presented image, updated by the window app.

@@ -1,9 +1,12 @@
 #include "overlay.h"
 
+#include "pad_glyphs.h"
+
 #include "hw.h"
 #include "settings.h"
 #include "update_check.h"
 
+#include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_scancode.h>
 #include <dolphin/pad.h>
@@ -141,11 +144,58 @@ void bindingRow(int id, const char* label, s32 scancode) {
   ImGui::PopID();
 }
 
-void drawControls() {
+// The gamepad table: each GameCube button and what to press for it on the pad (in its own style).
+void padRow(const char* gc, PADButton b, int native = -1) {
+  ImGui::TableNextRow();
+  ImGui::TableSetColumnIndex(0);
+  ImGui::TextUnformatted(gc);
+  ImGui::TableSetColumnIndex(1);
+  if (native >= 0) glyphs::drawNative(native);
+  else glyphs::drawPad(b);
+}
+
+bool drawControls(settings::Settings& st) {
+  bool changed = false;
   pollCapture();
   u32 pads = PADCount();
   if (pads == 0) ImGui::TextDisabled("No gamepad connected (GameCube adapters and SDL gamepads are supported).");
   for (u32 i = 0; i < pads; i++) ImGui::Text("Gamepad %u: %s", i + 1, PADGetNameForControllerIndex(i));
+  int g = (int)st.buttonGlyphs;
+  if (ImGui::Combo("Button prompts", &g, "Automatic\0Xbox\0PlayStation\0Nintendo\0GameCube\0Keyboard\0")) {
+    st.buttonGlyphs = (settings::ButtonGlyphs)g;
+    changed = true;
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Which buttons this menu shows. Automatic follows what you used last: the keyboard, or the "
+                      "type of your gamepad.");
+  if (st.buttonGlyphs == settings::ButtonGlyphs::Auto) {
+    ImGui::SameLine();
+    ImGui::TextDisabled("(now: %s)", glyphs::styleName(glyphs::active()));
+  }
+  ImGui::Spacing();
+  ImGui::TextUnformatted("Gamepad (player 1):");
+  if (ImGui::BeginTable("padbuttons", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+    ImGui::TableSetupColumn("GameCube button", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 8);
+    ImGui::TableSetupColumn("Press");
+    ImGui::TableHeadersRow();
+    padRow("A", PAD_BUTTON_A);
+    padRow("B", PAD_BUTTON_B);
+    padRow("X", PAD_BUTTON_X);
+    padRow("Y", PAD_BUTTON_Y);
+    padRow("Z", PAD_TRIGGER_Z);
+    padRow("L", PAD_TRIGGER_L);
+    padRow("R", PAD_TRIGGER_R);
+    padRow("Start", PAD_BUTTON_START);
+    if (glyphs::padStyle() != glyphs::Style::GameCube) padRow("Open this menu", PAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK);
+    padRow("Fast-forward", PAD_BUTTON_START, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+    ImGui::EndTable();
+  }
+  if (glyphs::xboxPositions()) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("Buttons keep the GameCube pad's positions: B is the X button, X is the B button.");
+    ImGui::PopStyleColor();
+  }
+  ImGui::TextDisabled("Z + Start also opens this menu.");
   ImGui::Separator();
   ImGui::TextUnformatted("Keyboard (player 1):");
   u32 nb = 0, na = 0;
@@ -162,6 +212,7 @@ void drawControls() {
     PADSerializeMappings();
   }
   ImGui::TextDisabled("F1 / Esc: this menu   Tab: fast-forward   Alt+Enter / F11: fullscreen");
+  return changed;
 }
 
 // --- look ---------------------------------------------------------------------------
@@ -489,7 +540,8 @@ bool drawGame(settings::Settings& st) {
   ImGui::Spacing();
   ImGui::TextUnformatted("Fast-forward");
   ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-  ImGui::TextWrapped("Hold Tab (or click the right stick on a PC gamepad): the whole game runs faster.");
+  ImGui::TextWrapped("Hold Tab (or click the right stick, %s, on a PC gamepad): the whole game runs faster.",
+                     glyphs::nativeLabel(SDL_GAMEPAD_BUTTON_RIGHT_STICK).c_str());
   ImGui::PopStyleColor();
   int ff = (int)st.fastForward;
   if (ImGui::SliderInt("Speed", &ff, 2, 8, "%dx")) {
@@ -597,11 +649,48 @@ void drawUpdate(settings::Settings& st, bool* changed) {
   }
 }
 
-void hint(const char* button, ImVec4 color, const char* action) {
-  ImGui::TextColored(color, "%s", button);
+// Footer hints in the style of the device used last (pad_glyphs): keyboard keys, or the pad's own buttons.
+void hintAction(const char* action) {
   ImGui::SameLine(0, 4);
   ImGui::TextDisabled("%s", action);
-  ImGui::SameLine(0, 22);
+  ImGui::SameLine(0, 14);
+}
+void hintJoin(const char* sep) {
+  ImGui::SameLine(0, 3);
+  ImGui::TextDisabled("%s", sep);
+  ImGui::SameLine(0, 3);
+}
+
+void footerHints() {
+  if (glyphs::active() == glyphs::Style::Keyboard) {
+    glyphs::drawKey("Enter");
+    hintAction("select");
+    glyphs::drawKey("Backspace");
+    hintAction("back");
+    glyphs::draw(PAD_TRIGGER_L);
+    hintJoin("/");
+    glyphs::draw(PAD_TRIGGER_R);
+    hintAction("section");
+    glyphs::drawKey("Esc");
+    hintAction("close");
+    return;
+  }
+  glyphs::draw(PAD_BUTTON_A);
+  hintAction("select");
+  glyphs::draw(PAD_BUTTON_B);
+  hintAction("back");
+  glyphs::draw(PAD_TRIGGER_L);
+  hintJoin("/");
+  glyphs::draw(PAD_TRIGGER_R);
+  hintAction("section");
+  if (glyphs::active() == glyphs::Style::GameCube) {
+    glyphs::draw(PAD_TRIGGER_Z);
+    hintJoin("+");
+    glyphs::draw(PAD_BUTTON_START);
+  } else {
+    glyphs::drawNative(SDL_GAMEPAD_BUTTON_BACK);
+  }
+  hintAction("close");
 }
 
 void drawSettings() {
@@ -681,7 +770,7 @@ void drawSettings() {
   case kDisplay: changed |= drawDisplay(st); break;
   case kGame: changed |= drawGame(st); break;
   case kAudio: changed |= drawAudio(st); break;
-  case kControls: drawControls(); break;
+  case kControls: changed |= drawControls(st); break;
   case kDisc: drawDisc(st); break;
   case kUpdate: drawUpdate(st, &changed); break;
   case kAbout: drawAbout(st); break;
@@ -690,10 +779,7 @@ void drawSettings() {
   ImGui::EndChild();
   // Footer: controller hints and the resume/quit buttons.
   ImGui::Spacing();
-  hint("A", ImVec4(0.3f, 0.85f, 0.4f, 1), "select");
-  hint("B", kRed, "back");
-  hint("L / R", kBlue, "section");
-  hint("F1 / Esc / Z+Start", kGold, "close");
+  footerHints();
   // Update (highlighted when a newer release is out), Resume, Quit game (asks first).
   const bool updateReady = update::checkStatus().state == update::Release::Available;
   const char* updateLabel = updateReady ? "Update available" : "Update";

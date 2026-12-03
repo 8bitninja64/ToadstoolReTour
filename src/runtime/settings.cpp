@@ -32,6 +32,24 @@ static Colorblind parseColorblind(const std::string& v) {
   if (v == "tritan" || v == "tritanopia") return Colorblind::Tritan;
   return Colorblind::Off;
 }
+static ButtonGlyphs parseButtonGlyphs(const std::string& v) {
+  if (v == "xbox") return ButtonGlyphs::Xbox;
+  if (v == "playstation") return ButtonGlyphs::PlayStation;
+  if (v == "nintendo") return ButtonGlyphs::Nintendo;
+  if (v == "gamecube") return ButtonGlyphs::GameCube;
+  if (v == "keyboard") return ButtonGlyphs::Keyboard;
+  return ButtonGlyphs::Auto;
+}
+const char* buttonGlyphsName(ButtonGlyphs g) {
+  switch (g) {
+  case ButtonGlyphs::Xbox: return "xbox";
+  case ButtonGlyphs::PlayStation: return "playstation";
+  case ButtonGlyphs::Nintendo: return "nintendo";
+  case ButtonGlyphs::GameCube: return "gamecube";
+  case ButtonGlyphs::Keyboard: return "keyboard";
+  default: return "auto";
+  }
+}
 const char* downscaleName(Downscale d) {
   switch (d) {
   case Downscale::Bilinear: return "bilinear";
@@ -91,6 +109,7 @@ static void applySetting(const std::string& key, const std::string& v) {
   else if (key == "dump_textures") s.dumpTextures = parseBool(v);
   else if (key == "window_width") s.windowWidth = atoi(v.c_str());
   else if (key == "window_height") s.windowHeight = atoi(v.c_str());
+  else if (key == "button_glyphs") s.buttonGlyphs = parseButtonGlyphs(v);
   else if (key == "volume") s.volume = atoi(v.c_str());
   else if (key == "mute") s.mute = parseBool(v);
   else LOG_WARN("settings: unknown key '%s'", key.c_str());
@@ -204,6 +223,9 @@ void save() {
       << "dump_textures = " << (s.dumpTextures ? "on" : "off") << "   # write the game's textures (pack making)\n"
       << "window_width = " << s.windowWidth << "   # 0 = fit to the display\n"
       << "window_height = " << s.windowHeight << "\n"
+      << "\n[controls]\n"
+      << "button_glyphs = " << buttonGlyphsName(s.buttonGlyphs)
+      << "   # menu button prompts: auto (the device used last) | xbox | playstation | nintendo | gamecube | keyboard\n"
       << "\n[audio]\n"
       << "volume = " << s.volume << "   # percent\n"
       << "mute = " << (s.mute ? "on" : "off") << "\n";
