@@ -154,6 +154,7 @@ private:
   void projScale(uint32_t type, float& kx, float& ky) const;
   bool isWideCamera() const;
   void putProj(float kx, float ky);
+  static float menuKx();  // menu pillarbox on ultrawide screens (menu_max_aspect)
   void cp(uint8_t reg, uint32_t v, const uint8_t* raw);
   void draw(const uint8_t* p, uint32_t size);
   void indexedXf(const uint8_t* p);
@@ -686,7 +687,7 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
   case 0x50:
     // The game clears to white; with 2D screens centered in a wider frame the cleared
     // margins would show, so clear them to black instead (the alpha byte is kept).
-    if (settings::get().widescreen && settings::get().hud != settings::Hud2D::Stretched) {
+    if (settings::get().widescreen && (settings::get().hud != settings::Hud2D::Stretched || menuKx() < 1.0f)) {
       uint32_t nv = reg == 0x4F ? (v & 0xFFFFFF00u) : (v & 0xFF000000u);
       const uint8_t fixed[5] = {0x61, (uint8_t)(nv >> 24), (uint8_t)(nv >> 16), (uint8_t)(nv >> 8), (uint8_t)nv};
       putRaw(fixed, 5);
@@ -1132,6 +1133,7 @@ void Bridge::projScale(uint32_t type, float& kx, float& ky) const {
   if (m_offscreen && wsFixes) return;
   if (m_menuMode) {
     ky = kMenuZoom;
+    kx = menuKx();
     return;
   }
   if (type == 1 && st.hud == settings::Hud2D::Stretched) return;
@@ -1139,6 +1141,13 @@ void Bridge::projScale(uint32_t type, float& kx, float& ky) const {
   // (p11/p00 = the aspect we wrote into its camera), so narrowing it again would shrink the image.
   if (type == 0 && isWideCamera()) return;
   kx = (4.0f / 3.0f) / settings::g_displayAspect.load();
+}
+
+// Stretched menus on an ultrawide screen: the 4:3 frame is stretched at most to menu_max_aspect (16:9 by
+// default) and pillarboxed beyond it (the margins are cleared black, BP 0x4F/0x50). 1 = fill the window.
+float Bridge::menuKx() {
+  const float cap = settings::get().menuMaxAspect, a = settings::g_displayAspect.load();
+  return cap > 0.0f && a > cap * 1.001f ? cap / a : 1.0f;
 }
 
 // Emits the whole projection block (Aurora only accepts all 7 registers) with the horizontal terms

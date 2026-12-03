@@ -81,6 +81,7 @@ static void applySetting(const std::string& key, const std::string& v) {
   else if (key == "stretch_menus") s.stretchMenus = parseBool(v);
   else if (key == "wide_camera") s.wideCamera = parseBool(v);
   else if (key == "fov") s.fov = (uint32_t)atoi(v.c_str());
+  else if (key == "menu_max_aspect") s.menuMaxAspect = (float)atof(v.c_str());
   else if (key == "fullscreen") s.fullscreen = parseBool(v);
   else if (key == "vsync") s.vsync = parseBool(v);
   else if (key == "msaa") s.msaa = (uint32_t)atoi(v.c_str());
@@ -124,6 +125,10 @@ static void sanitize() {
   if (s.anisotropy < 1) s.anisotropy = 1;
   if (s.fov < 80) s.fov = 80;
   if (s.fov > 130) s.fov = 130;
+  // 0 = no limit; anything else at least 4:3 (NaN -> 16:9)
+  if (!(s.menuMaxAspect >= 0.0f)) s.menuMaxAspect = 16.0f / 9.0f;
+  if (s.menuMaxAspect > 0.0f && s.menuMaxAspect < 4.0f / 3.0f) s.menuMaxAspect = 4.0f / 3.0f;
+  if (s.menuMaxAspect > 8.0f) s.menuMaxAspect = 0.0f;
   if (s.anisotropy > 16) s.anisotropy = 16;
   if (!(s.lodBias >= -1.5f)) s.lodBias = s.lodBias < 0.0f ? -1.5f : 0.0f;  // NaN -> 0
   if (s.lodBias > 1.0f) s.lodBias = 1.0f;
@@ -206,6 +211,7 @@ void save() {
       << "stretch_menus = " << (s.stretchMenus ? "on" : "off") << "   # menus fill the 16:9 screen\n"
       << "wide_camera = " << (s.wideCamera ? "on" : "off") << "   # widescreen: the game's camera sees the whole wide view (no objects popping in at the sides)\n"
       << "fov = " << s.fov << "   # in-match field of view, 80..130 (% of the game's own; the game's camera and culling follow it)\n"
+      << "menu_max_aspect = " << s.menuMaxAspect << "   # stretched menus are pillarboxed beyond this aspect (1.78 = 16:9, 2.37 = 21:9; 0 = fill any screen)\n"
       << "fullscreen = " << (s.fullscreen ? "on" : "off") << "   # Alt+Enter / F11 toggles\n"
       << "vsync = " << (s.vsync ? "on" : "off") << "\n"
       << "msaa = " << s.msaa << "   # 1 2 4 8\n"

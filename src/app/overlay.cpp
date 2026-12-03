@@ -432,6 +432,20 @@ bool drawDisplay(settings::Settings& st) {
   }
   ImGui::BeginDisabled(!st.widescreen);
   if (ImGui::Checkbox("Stretch menus to fill the screen", &st.stretchMenus)) changed = true;
+  {
+    // Ultrawide: how far the 4:3 menus may be stretched; wider screens get black bars at the sides.
+    static const float kCaps[] = {16.0f / 9.0f, 64.0f / 27.0f, 0.0f};  // 21:9 monitors are 2560x1080
+    int cap = st.menuMaxAspect <= 0.0f ? 2 : st.menuMaxAspect > 2.0f ? 1 : 0;
+    ImGui::BeginDisabled(!st.stretchMenus);
+    if (ImGui::Combo("Menu stretch limit", &cap, "16:9 (bars on wider screens)\0" "21:9\0" "None (fill any screen)\0")) {
+      st.menuMaxAspect = kCaps[cap];
+      changed = true;
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("On ultrawide screens the stretched 4:3 menus stop at this shape and get black\n"
+                        "bars at the sides (3D menu scenes show more instead). No effect at 16:9.");
+    ImGui::EndDisabled();
+  }
   int hud = st.hud == settings::Hud2D::Stretched ? 1 : st.hud == settings::Hud2D::Edges ? 2 : 0;
   if (ImGui::Combo("In-game HUD", &hud, "4:3 centered\0Stretched to fill\0At the screen edges\0")) {
     st.hud = hud == 1 ? settings::Hud2D::Stretched : hud == 2 ? settings::Hud2D::Edges : settings::Hud2D::Centered;
