@@ -80,3 +80,5 @@ Open: overlays (blocker), unidentified GX library, Linux build not tried for thi
 - Saves across sessions: the 18-hole run autosaved at the end of the tournament (GCI rewritten); a new session
   with that card shows the new Star Tournament records category in Options > Records (the run had the unlock
   poke on, so this checks save/load of progress, not the unlock conditions themselves).
+- Windows packaged release re-verified 2026-12-03 (40 MB package, empty user folder, MGTT_AUTO_BUILD): first-start
+  compile 380 s, module with the descriptor-seeded C/L/V functions (2686), fresh save created, gameplay.
