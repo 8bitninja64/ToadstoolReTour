@@ -156,10 +156,16 @@ private:
   uint32_t m_proj[7] = {};       // XF 0x1020-0x1026 as the game wrote them
   uint32_t m_mtxIdxA = 0;        // XF 0x1018
   bool m_frameHas3d = false;     // a perspective draw happened earlier in this frame
+  bool m_frameCapture = false;   // a screen capture was drawn earlier in this frame (samplesScreenCapture)
+  // Mask textures (the star iris): texture address -> last bridge frame an edge bar used it. Every
+  // compare-off 2D draw with such a texture is stretched, so the quad and its bars scale together.
+  std::unordered_map<uint32_t, uint64_t> m_maskTex;
+  std::unordered_map<uint32_t, uint8_t> m_maskEdges;  // this frame: texture -> edges its pieces covered
   bool m_menuMode = false;       // this frame is a front-end menu to stretch (latched per frame)
   // Menu art keeps out of the top/bottom ~12 lines (TV overscan); this zoom fills those bars.
   static constexpr float kMenuZoom = 1.05f;
   bool isFullScreen2d(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs, uint32_t vat);
+  bool samplesScreenCapture() const;
   // Projection scaling: every widescreen rule lives in projScale, and putProj is the only emitter of
   // a whole projection block (XF 0x1020-0x1026) that the bridge makes up itself.
   uint32_t m_vp[6] = {};     // XF 0x101A-0x101F as the game wrote them (scale x/y/z, offset x/y/z)
@@ -297,6 +303,8 @@ private:
   struct CopyRecord {
     uint32_t size;
     uint64_t ramHash;
+    bool screen = false;  // copied from (nearly) the whole screen: a capture of the frame as shown
+    uint32_t width = 0, height = 0;  // the copy's texture size (a texture of another size there is not it)
   };
   std::unordered_map<uint32_t, CopyRecord> m_copies;  // by destination (physical)
   uint64_t ramHash(uint32_t phys, uint32_t size) {
@@ -798,7 +806,7 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
     {
       uint32_t cw = mip ? w / 2 : w, ch = mip ? h / 2 : h;
       uint32_t size = (fmt & 0x20) || fmt == 6 ? cw * ch * 4 : cw * ch * 2;  // upper bound per format
-      m_copies[m_copyDest & guest::kMemMask] = {size, ramHash(m_copyDest, size)};
+      m_copies[m_copyDest & guest::kMemMask] = {size, ramHash(m_copyDest, size), w >= 600 && h >= 440, cw, ch};
       static const bool copyLog = getenv("MGTT_GX_COPYLOG") != nullptr;
       if (copyLog) {
         float vp[6];
@@ -1019,6 +1027,43 @@ void Bridge::draw(const uint8_t* p, uint32_t size) {
   const settings::Settings& st = settings::get();
   bool stretch = st.widescreen && !m_menuMode && !m_offscreen && st.hud != settings::Hud2D::Stretched && m_projType == 1 &&
                  isFullScreen2d(p, count, attrs, vat);
+  // Screen-capture effects (the glass shatter at a tee shot, the photo cards that fly off at camera cuts, the
+  // hole-out photo, the iris into a match): the game copies the whole frame and draws it on shards or a
+  // card in its 4:3 space. The copy holds the full-width frame, so these draws are stretched over the window
+  // like the frame they show; narrowed they squeezed it into a 4:3 area. MGTT_WS_CAPTURE=0 = old (A/B).
+  static const bool captureStretch = !getenv("MGTT_WS_CAPTURE") || atoi(getenv("MGTT_WS_CAPTURE")) != 0;
+  if (captureStretch && st.widescreen && m_inMatch && !m_menuMode && !m_offscreen && samplesScreenCapture()) {
+    stretch = true;
+    m_frameCapture = true;  // full-screen 2D over it (the iris mask into a match) stretches with it
+  }
+  if (st.widescreen && m_inMatch && !m_menuMode && !m_offscreen && st.hud != settings::Hud2D::Stretched &&
+      m_projType == 1) {
+    // (The mask check runs for already stretched draws too: its full-width bands are full-screen 2D.)
+    float x0, x1, y0, y1;
+    const bool zOff = !(m_bp40 & 1), textured = field(m_bpShadow[0x28], 1, 6);
+    if (zOff && textured && !field(m_tex[field(m_bpShadow[0x28], 3, 0)].image1, 1, 21) &&  // preloaded: image3 stale
+        ndcBox(p, count, attrs, vat, x0, x1, y0, y1)) {
+      // A screen mask (the star iris): a quad with the shape plus bars that fill the rest of the 4:3 frame,
+      // all one texture, depth compare off. Its signature in one frame: that texture on a full-width band at the
+      // top, one at the bottom, a piece against the left edge and one against the right edge. The texture is
+      // then stretched for 5 s, so the quad (drawn before its bars) and the next iris match the bars.
+      {
+        const uint32_t tex = (field(m_tex[field(m_bpShadow[0x28], 3, 0)].image3, 24, 0) << 5) & guest::kMemMask;
+        const bool full = x0 <= -0.98f && x1 >= 0.98f;
+        uint8_t edges = 0;
+        if (full && y1 >= 0.98f && y0 > -0.8f) edges |= 1;   // top band
+        if (full && y0 <= -0.85f && y1 < 0.9f) edges |= 2;   // bottom band
+        if (x0 <= -0.98f && x1 < 0.9f) edges |= 4;           // left piece
+        if (x1 >= 0.98f && x0 > -0.9f) edges |= 8;           // right piece
+        if (edges && (m_maskEdges[tex] |= edges) == 15) m_maskTex[tex] = m_frameSerial;
+        auto it = m_maskTex.find(tex);
+        if (it != m_maskTex.end()) {
+          if (m_frameSerial - it->second <= 300) stretch = true;
+          else m_maskTex.erase(it);
+        }
+      }
+    }
+  }
   if (m_projType == 0) m_frameHas3d = true;
   static const bool forceDirty = getenv("MGTT_GX_FORCEDIRTY") != nullptr;  // experiment
   if (forceDirty) {
@@ -1125,9 +1170,32 @@ void Bridge::draw(const uint8_t* p, uint32_t size) {
   }
   float kx, ky;
   projScale(m_projType, kx, ky);
+  if (kx == 1.0f) {  // already full width (stretched HUD setting, wide camera)
+    putRaw(p, size);
+    return;
+  }
   putProj(1.0f, ky);
   putRaw(p, size);
   putProj(kx, ky);
+}
+
+// A TEV stage of this draw samples a copy of the whole screen (CopyRecord::screen) that RAM still holds.
+bool Bridge::samplesScreenCapture() const {
+  if (m_copies.empty()) return false;
+  const uint32_t stages = field(m_genMode, 4, 10) + 1;
+  for (uint32_t s = 0; s < stages; s++) {
+    const uint32_t order = m_bpShadow[0x28 + s / 2], sh = (s & 1) ? 12 : 0;
+    if (!field(order, 1, sh + 6)) continue;  // no texture on this stage
+    const TexMap& t = m_tex[field(order, 3, sh)];
+    if (field(t.image1, 1, 21)) continue;  // preloaded into TMEM: not a copy
+    auto it = m_copies.find((field(t.image3, 24, 0) << 5) & guest::kMemMask);
+    // The record outlives the copy until the texture is next flushed; a texture of another size at that
+    // address (a CMPR map loaded over an old capture) is not the capture.
+    if (it != m_copies.end() && it->second.screen && field(t.image0, 10, 0) + 1 == it->second.width &&
+        field(t.image0, 10, 10) + 1 == it->second.height)
+      return true;
+  }
+  return false;
 }
 
 // A 2D draw over the whole 640-wide screen whose job is to cover it: a fade/flash over the 3D
@@ -1137,7 +1205,7 @@ bool Bridge::isFullScreen2d(const uint8_t* p, uint32_t count, const gxfifo::Attr
   uint32_t vatA = gxfifo::vatReg(0, vat);
   if (pos.type != 1 || field(vatA, 3, 1) != 4 || attrs[0].type) return false;  // direct F32, one matrix
   bool clearLike = (m_bp40 & 0x1F) == 0x1F;  // enabled, ALWAYS, update
-  if (!m_frameHas3d && !clearLike) return false;
+  if (!m_frameHas3d && !clearLike && !m_frameCapture) return false;
   uint32_t offset = 0, stride = 0;
   for (int i = 0; i < gxfifo::kNumAttrs; i++) {
     if (i < gxfifo::kAttrPos) offset += attrs[i].size;
@@ -2029,6 +2097,8 @@ void Bridge::endFrame() {
   updateOffscreen();
   m_menuMode = st.widescreen && st.stretchMenus && (!m_inMatch || (widescreen::inQuarterBreak() && !m_frameHas3d));
   m_frameHas3d = false;
+  m_frameCapture = false;
+  m_maskEdges.clear();
   for (TlutCopy& c : m_tlutCopies) c.data = nullptr;
   for (Array& a : m_arrays) a.snapshot = nullptr, a.emittedSize = 0;
   // Snapshots unused for 10 s are freed (no frame in flight can use them).

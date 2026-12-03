@@ -135,6 +135,11 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
 - Discord presence (discord_presence.cpp, opt-in, user's own client id): local IPC only. Tests: never a real
   Discord; MGTT_DISCORD_IPC=\\.\pipe\<name> + `python -I tools/dev/fake_discord_ipc.py --name <name> --log x.jsonl`.
 - Texture preloading (BP 0x60-0x63) is modelled in the bridge (TMEM copy; MGTT_GX_PRELOADLOG=1, MGTT_GX_NOPRELOAD=1).
+- Screen-capture overlays (widescreen, in a match): draws sampling a full-screen EFB copy (CopyRecord.screen,
+  same size as the copy) are stretched (shatter, photo cards at camera cuts, hole-out photo, crossfades); in such
+  frames full-screen 2D stretches too (m_frameCapture). Star iris: a compare-off texture forming top + bottom
+  bands and left + right pieces in one frame is latched in m_maskTex (300 frames) and its draws stretch.
+  MGTT_WS_CAPTURE=0 disables the capture rule (A/B).
 - BP 0xFE masks the next BP write (GXSetCoPlanar sets GEN_MODE bit 19 that way): the bridge's m_bpShadow/m_genMode
   etc. hold the merged value. Z freeze (GEN_MODE bit 19): Bridge::zfreezePlane takes the depth plane of each
   non-frozen triangle (logical EFB pixels, viewport z / 16777215) and sends it before frozen draws
