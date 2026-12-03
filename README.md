@@ -9,6 +9,14 @@ run natively (Windows; Linux reaches gameplay too). Gameplay runs at full speed 
 mid-range laptop; not yet tested on slower machines.
 See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md).
 
+## Playing
+- **F1** (or Esc, Z+Start on a GameCube pad, Back/View on a PC pad): settings menu, pauses the game.
+  Display (widescreen, resolution, anti-aliasing, texture packs), Game (skip intro, fast-forward, unlock
+  everything), Audio, Controls (rebinding), Disc, Update.
+- **Tab** (or right stick click): fast-forward while held (2-8x, or toggle; F1 > Game).
+- **Alt+Enter / F11**: fullscreen.
+- Modern features done and planned: [docs/MODERN_FEATURES.md](docs/MODERN_FEATURES.md).
+
 ## Building (Windows, development)
 Requirements: Visual Studio 2022 Build Tools (clang-cl), CMake, Ninja, Python 3, your own disc image.
 

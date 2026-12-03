@@ -1,6 +1,7 @@
 // OS library HLE.
 #include "hle.h"
 #include "log.h"
+#include "game_options.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -28,6 +29,7 @@ HLE(OSPanic) {
 
 // Diagnostics: post-hook of THPVideoDecode(file, tileY, tileU, tileV, work) (MGTT_THP_LOG=1): its result.
 HLE(ThpDecodeResult) {
+  game::movieFrame();
   static const bool on = getenv("MGTT_THP_LOG") != nullptr;
   static int n = 0;
   if (!on || n >= 20) return;

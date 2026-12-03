@@ -1,6 +1,6 @@
 #include "overlay.h"
 
-#include "cheats.h"
+#include "hw.h"
 #include "settings.h"
 #include "update_check.h"
 
@@ -150,7 +150,7 @@ void drawControls() {
     PADRestoreDefaultKeyBindings(0);
     PADSerializeMappings();
   }
-  ImGui::TextDisabled("Esc: this menu   Alt+Enter / F11: fullscreen");
+  ImGui::TextDisabled("F1 / Esc: this menu   Tab: fast-forward   Alt+Enter / F11: fullscreen");
 }
 
 // --- look ---------------------------------------------------------------------------
@@ -234,8 +234,8 @@ void loadFonts() {
 unsigned short g_padHeld = 0, g_padPrev = 0;
 bool g_holdInput = false;  // after the menu toggled: pads stay away from the game until released
 int g_section = 0;  // the selected menu section
-enum Section { kDisplay, kAudio, kControls, kCheats, kDisc, kUpdate, kAbout, kSectionCount };
-const char* kSectionNames[kSectionCount] = {"Display", "Audio", "Controls", "Cheats", "Disc", "Update", "About"};
+enum Section { kDisplay, kGame, kAudio, kControls, kDisc, kUpdate, kAbout, kSectionCount };
+const char* kSectionNames[kSectionCount] = {"Display", "Game", "Audio", "Controls", "Disc", "Update", "About"};
 // Two panes: the section list and the section's options. Choosing a section moves the highlight
 // into its options; B (Backspace) moves it back to the list. Only the menu key closes the menu.
 enum class Focus { None, Sections, Content };
@@ -294,7 +294,6 @@ bool drawDisplay(settings::Settings& st) {
         ImGui::EndCombo();
       }
       changed |= ImGui::Checkbox("Show FPS counter", &st.showFps);
-      changed |= ImGui::Checkbox("Skip intro movies at start", &st.skipLogos);
       ImGui::Separator();
       ImGui::TextDisabled("Applied on the next start:");
       int msaa = st.msaa == 8 ? 3 : st.msaa == 4 ? 2 : st.msaa == 2 ? 1 : 0;
@@ -327,38 +326,28 @@ bool drawAudio(settings::Settings& st) {
   return changed;
 }
 
-bool drawCheats(settings::Settings& st) {
+bool drawGame(settings::Settings& st) {
   bool changed = false;
-  ImGui::TextWrapped("The game's own cheat codes, without entering them on the matchup screen. "
-                     "Gold ones work right away; the rest from the next game.");
+  changed |= ImGui::Checkbox("Skip intro movies at start", &st.skipLogos);
   ImGui::Spacing();
-  if (ImGui::BeginTable("cheats", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-    for (int i = 0; i < cheats::kCount; i++) {
-      const cheats::Cheat& ch = cheats::kList[i];
-      uint64_t b = 1ull << ch.id;
-      bool on = (st.cheats & b) != 0;
-      ImGui::TableNextRow();
-      ImGui::TableSetColumnIndex(0);
-      if (ch.live) ImGui::PushStyleColor(ImGuiCol_Text, kGold);
-      bool clicked = ImGui::Checkbox(ch.name, &on);
-      if (ch.live) ImGui::PopStyleColor();
-      ImGui::TableSetColumnIndex(1);
-      ImGui::TextDisabled("%s", ch.info);
-      if (clicked) {
-        uint64_t before = st.cheats;
-        st.cheats = on ? (st.cheats | b) : (st.cheats & ~b);
-        if (on && ch.excludes != 0xFF) st.cheats &= ~(1ull << ch.excludes);
-        cheats::applyNow(st.cheats, before);  // the game is paused while the menu is open
-        changed = true;
-      }
-    }
-    ImGui::EndTable();
-  }
-  if (ImGui::Button("All off")) {
-    cheats::applyNow(0, st.cheats);
-    st.cheats = 0;
+  ImGui::TextUnformatted("Fast-forward");
+  ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+  ImGui::TextWrapped("Hold Tab (or click the right stick on a PC gamepad): the whole game runs faster.");
+  ImGui::PopStyleColor();
+  int ff = (int)st.fastForward;
+  if (ImGui::SliderInt("Speed", &ff, 2, 8, "%dx")) {
+    st.fastForward = (uint32_t)ff;
     changed = true;
   }
+  changed |= ImGui::Checkbox("Press once to toggle (instead of holding)", &st.fastForwardToggle);
+  ImGui::Spacing();
+  ImGui::Separator();
+  ImGui::PushStyleColor(ImGuiCol_Text, kGold);
+  changed |= ImGui::Checkbox("Unlock all tours, modes and characters", &st.unlockAll);
+  ImGui::PopStyleColor();
+  ImGui::TextWrapped("Opens everything you would otherwise earn in Tournaments and Character Matches. "
+                     "The game saves it to your memory card at its next autosave, so switching this off "
+                     "later does not lock things again.");
   return changed;
 }
 
@@ -531,9 +520,9 @@ void drawSettings() {
   }
   switch (g_section) {
   case kDisplay: changed |= drawDisplay(st); break;
+  case kGame: changed |= drawGame(st); break;
   case kAudio: changed |= drawAudio(st); break;
   case kControls: drawControls(); break;
-  case kCheats: changed |= drawCheats(st); break;
   case kDisc: drawDisc(st); break;
   case kUpdate: drawUpdate(st, &changed); break;
   case kAbout: drawAbout(st); break;
@@ -545,7 +534,7 @@ void drawSettings() {
   hint("A", ImVec4(0.3f, 0.85f, 0.4f, 1), "select");
   hint("B", kRed, "back");
   hint("L / R", kBlue, "section");
-  hint("Esc / Z+Start", kGold, "close");
+  hint("F1 / Esc / Z+Start", kGold, "close");
   // Update (highlighted when a newer release is out), Resume, Quit game (asks first).
   const bool updateReady = update::checkStatus().state == update::Release::Available;
   const char* updateLabel = updateReady ? "Update available" : "Update";
@@ -636,6 +625,15 @@ void draw(float presentedFps, unsigned long long frame) {
   px = px < 15.0f ? 15.0f : px > 72.0f ? 72.0f : px;
   io.FontGlobalScale = px / (g_fontBody && g_fontBody->FontSize > 20 ? kFontPx : 13.0f);
   if (settings::get().showFps || getenv("MGTT_FRAMENO")) drawFps(presentedFps, frame);
+  if (uint32_t ff = hw::g_fastForward.load(); ff > 1 && !g_open) {
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 8, 8), ImGuiCond_Always, ImVec2(1, 0));
+    ImGui::SetNextWindowBgAlpha(0.45f);
+    if (ImGui::Begin("##ff", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                                          ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs))
+      ImGui::TextColored(kGold, ">> %ux", ff);
+    ImGui::End();
+  }
   if (g_open) {
     feedNav();
     drawSettings();

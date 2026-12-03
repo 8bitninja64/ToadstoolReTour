@@ -24,6 +24,9 @@ bool hostStalled();
 // untilFrame frames (g_framesBuilt, counted by the GX bridge at each display copy).
 void startFastBoot(uint32_t untilFrame, uint32_t factor);
 extern std::atomic<uint32_t> g_framesBuilt;
+// Fast-forward (the player's hotkey): guest time runs this many times real time (1 = normal).
+// Fast boot, while active, takes precedence.
+extern std::atomic<uint32_t> g_fastForward;
 
 // The time (steady_clock nanoseconds) of the next VI retrace tick: the window presents each game
 // frame on a tick, as the hardware scans out the XFB, for an even 59.94 Hz cadence.

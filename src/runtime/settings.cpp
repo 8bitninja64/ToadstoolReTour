@@ -35,7 +35,10 @@ static void applySetting(const std::string& key, const std::string& v) {
   else if (key == "resolution_scale") s.resolutionScale = (float)atof(v.c_str());
   else if (key == "show_fps") s.showFps = parseBool(v);
   else if (key == "skip_logos") s.skipLogos = parseBool(v);
-  else if (key == "cheats") s.cheats = strtoull(v.c_str(), nullptr, 16);
+  else if (key == "cheats") {}  // older builds (Blitz cheat menu)
+  else if (key == "unlock_all") s.unlockAll = parseBool(v);
+  else if (key == "fast_forward") s.fastForward = (uint32_t)atoi(v.c_str());
+  else if (key == "fast_forward_toggle") s.fastForwardToggle = parseBool(v);
   else if (key == "update_check") s.updateCheck = parseBool(v);
   else if (key == "texture_packs") s.texturePacks = parseBool(v);
   else if (key == "dump_textures") s.dumpTextures = parseBool(v);
@@ -53,6 +56,8 @@ static void sanitize() {
   if (s.anisotropy > 16) s.anisotropy = 16;
   if (s.resolutionScale < 0.0f) s.resolutionScale = 0.0f;
   if (s.resolutionScale > 8.0f) s.resolutionScale = 8.0f;
+  if (s.fastForward < 2) s.fastForward = 2;
+  if (s.fastForward > 8) s.fastForward = 8;
   if (s.volume < 0) s.volume = 0;
   if (s.volume > 100) s.volume = 100;
 }
@@ -104,8 +109,10 @@ void save() {
       << "\n[game]\n"
       << "disc = " << s.disc << "   # your Mario Golf: Toadstool Tour (USA) disc image\n"
       << "disc_for = " << s.discFor << "   # the game folder it was chosen for (another folder asks again)\n"
-      << "skip_logos = " << (s.skipLogos ? "on" : "off") << "   # skip the logo movies and the football intro at boot\n"
-      << "cheats = " << std::hex << s.cheats << std::dec << "   # F1 > Cheats (bit = the game's cheat id)\n"
+      << "skip_logos = " << (s.skipLogos ? "on" : "off") << "   # fast-forward the logos and intro movie at boot\n"
+      << "unlock_all = " << (s.unlockAll ? "on" : "off") << "   # all tours, modes and characters (kept by the game's autosave)\n"
+      << "fast_forward = " << s.fastForward << "   # speed while Tab / right stick click is held: 2..8\n"
+      << "fast_forward_toggle = " << (s.fastForwardToggle ? "on" : "off") << "   # the key toggles instead of holding\n"
       << "update_check = " << (s.updateCheck ? "on" : "off") << "   # look for a new release at startup (F1 > Update)\n"
       << "\n[display]\n"
       << "widescreen = " << (s.widescreen ? "on" : "off") << "   # Hor+ 3D at the window's aspect ratio\n"

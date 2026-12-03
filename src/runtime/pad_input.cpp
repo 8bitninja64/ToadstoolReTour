@@ -36,6 +36,7 @@ struct Step {
   bool afterMatch = false;   // frame counts from the players' match start
   uint32_t untilMatch = 0;   // repeat period until the players' match starts (0: once)
 };
+std::atomic<uint32_t> g_pressStartUntil{0};  // port 1 Start is held until this frame (pressStart)
 std::vector<Step> g_script;
 bool g_scriptLoaded = false;
 uint32_t g_scriptPorts = 0;  // bit per port the script drives
@@ -111,8 +112,9 @@ void read(Pad pads[kPorts]) {
     if (!g_scriptLoaded) loadScript();
     memcpy(pads, g_pads, sizeof(g_pads));
   }
-  if (g_script.empty()) return;
   uint32_t f = g_frame.load();
+  if (f < g_pressStartUntil.load()) pads[0].button |= 0x1000;  // PAD_BUTTON_START (skip intro)
+  if (g_script.empty()) return;
   if (!g_matchStart && g_playersMatchSetup.load() && widescreen::inMatch()) {
     g_matchStart = f;
     LOG_INFO("scripted input: players' match from frame %u", f);
@@ -159,6 +161,8 @@ bool takeMotor(int port, uint32_t* cmd) {
 }
 
 void tick() { g_frame.fetch_add(1); }
+
+void pressStart(uint32_t frames) { g_pressStartUntil.store(g_frame.load() + frames); }
 
 void playersMatchSetup() { g_playersMatchSetup.store(true); }
 

@@ -121,6 +121,8 @@ static void initAudio() {
 }
 
 // Samples host controllers into pad_input and applies the game's rumble requests.
+static bool g_padFastForward = false;  // a gamepad's right stick click is held (fast-forward)
+
 static void pollPads() {
   PADStatus st[PAD_MAX_CONTROLLERS] = {};
   PADRead(st);
@@ -135,15 +137,19 @@ static void pollPads() {
   }
   // The Back/View/Select button of a PC gamepad also opens the menu (GameCube pads: Z+Start).
   static bool backWas = false;
-  bool back = false;
+  bool back = false, rstick = false;
   int nGamepads = 0;
   if (SDL_JoystickID* ids = SDL_GetGamepads(&nGamepads)) {
     for (int i = 0; i < nGamepads; i++)
-      if (SDL_Gamepad* gp = SDL_GetGamepadFromID(ids[i])) back |= SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_BACK);
+      if (SDL_Gamepad* gp = SDL_GetGamepadFromID(ids[i])) {
+        back |= SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_BACK);
+        rstick |= SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+      }
     SDL_free(ids);
   }
   if (back && !backWas) overlay::toggle();
   backWas = back;
+  g_padFastForward = rstick;
   overlay::padInput(buttons, sx, sy);
   for (int i = 0; i < padinput::kPorts; i++) {
     pads[i] = {st[i].button, st[i].stickX, st[i].stickY, st[i].substickX, st[i].substickY, st[i].triggerLeft,
@@ -275,14 +281,25 @@ static void restartGame() {
   else LOG_ERROR("could not start the game again");
 }
 
-// Alt+Enter / F11: fullscreen. Esc: opens and closes the settings menu (pauses), unless a key
-// binding or a popup in the menu is waiting for it.
+// Alt+Enter / F11: fullscreen. F1 or Esc: opens and closes the settings menu (pauses), unless a key
+// binding or a popup in the menu is waiting for the key. Tab (or a gamepad's right stick click):
+// fast-forward while held (or toggled, per settings).
 static void handleHotkeys() {
-  static bool wasDown = false, escWasDown = false;
+  static bool wasDown = false, escWasDown = false, ffWas = false, ffOn = false;
   const bool* keys = SDL_GetKeyboardState(nullptr);
-  bool esc = keys[SDL_SCANCODE_ESCAPE];
+  bool esc = keys[SDL_SCANCODE_ESCAPE] || keys[SDL_SCANCODE_F1];
   if (esc && !escWasDown && !overlay::wantsEscape()) overlay::toggle();
   escWasDown = esc;
+  const settings::Settings& st = settings::get();
+  bool ff = (keys[SDL_SCANCODE_TAB] && !overlay::isCapturingKey()) || g_padFastForward;
+  if (st.fastForwardToggle) {
+    if (ff && !ffWas) ffOn = !ffOn;
+  } else {
+    ffOn = ff;
+  }
+  ffWas = ff;
+  if (overlay::isOpen()) ffOn = st.fastForwardToggle && ffOn;  // the menu pauses; a toggle stays set
+  hw::g_fastForward.store(ffOn && !overlay::isOpen() ? st.fastForward : 1);
   bool alt = keys[SDL_SCANCODE_LALT] || keys[SDL_SCANCODE_RALT];
   bool down = keys[SDL_SCANCODE_F11] || (alt && keys[SDL_SCANCODE_RETURN]);
   if (down && !wasDown) setFullscreen(!VIGetWindowFullscreen());

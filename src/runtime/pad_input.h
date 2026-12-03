@@ -24,6 +24,9 @@ void read(Pad pads[kPorts]);
 void setMotor(int port, uint32_t cmd);
 bool takeMotor(int port, uint32_t* cmd);  // true if changed since last call
 
+// Holds port 1's Start for the next `frames` retraces (skip intro).
+void pressStart(uint32_t frames);
+
 // Frame clock for scripted input (VI retraces).
 void tick();
 // The game is setting up a players' match (not the attract demo): scripted m+ steps start with it.

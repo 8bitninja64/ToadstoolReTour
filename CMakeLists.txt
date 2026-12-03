@@ -34,13 +34,13 @@ set(MGTT_RUNTIME_SOURCES
   src/runtime/dsp_ax.cpp
   src/runtime/gx_fifo.cpp
   src/runtime/hle_card.cpp
-  src/runtime/hle_cheats.cpp
   src/runtime/hle_registry.cpp
   src/runtime/hle_dvd.cpp
   src/runtime/hle_os.cpp
   src/runtime/hle_pad.cpp
   src/runtime/hle_thread.cpp
   src/runtime/hle_widescreen.cpp
+  src/runtime/game_options.cpp
   src/runtime/overlay.cpp
   src/runtime/hw.cpp
   src/runtime/log.cpp

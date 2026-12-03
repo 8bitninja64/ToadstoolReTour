@@ -11,6 +11,7 @@
 #include "memory.h"
 #include "pad_input.h"
 #include "guest_sched.h"
+#include "game_options.h"
 
 #include <atomic>
 #include <chrono>
@@ -166,6 +167,7 @@ static void maybeDumpXfb(uint32_t retrace) {
 }
 
 std::atomic<uint32_t> g_framesBuilt{0};
+std::atomic<uint32_t> g_fastForward{1};
 static uint32_t g_fastBootUntil = 0;
 
 void startFastBoot(uint32_t untilFrame, uint32_t factor) {
@@ -186,11 +188,19 @@ static void viRetraceThread() {
     static uint32_t retrace = 0;
     // Fast boot: the timed boot screens (legal, licenses, memory card) run at g_turboFactor x
     // speed until the retrace count reaches g_turboUntil.
+    // Otherwise the player's fast-forward key (g_fastForward, 1 = off) sets the speed.
     uint32_t turbo = guest::timeWarp();
-    if (turbo > 1 && g_framesBuilt.load() >= g_fastBootUntil) {
-      guest::setTimeWarp(1);
-      turbo = 1;
+    if (g_fastBootUntil && g_framesBuilt.load() >= g_fastBootUntil) {
+      g_fastBootUntil = 0;
       LOG_INFO("fast boot done");
+    }
+    if (!g_fastBootUntil) {
+      uint32_t ff = g_fastForward.load(std::memory_order_relaxed);
+      if (ff < 1) ff = 1;
+      if (ff != turbo) {
+        guest::setTimeWarp(ff);
+        turbo = ff;
+      }
     }
     next += period / turbo;
     if (turbo > 1 && steady_clock::now() > next + milliseconds(50)) next = steady_clock::now();
@@ -225,6 +235,7 @@ static void viRetraceThread() {
         else if (bits == 16) guest::wr16(a, (uint16_t)v);
         else guest::wr32(a, v);
       }
+      game::retrace();  // per-game options (unlocks)
       padinput::tick();
       uint32_t handler = sched::callGuest(c, kGetInterruptHandler, {kInterruptVI});
       if (!handler) return;

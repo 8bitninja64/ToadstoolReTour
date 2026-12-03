@@ -1,0 +1,58 @@
+# Modern features: done, next, and later (2026-12-03)
+
+Rules for every feature (from the recomp-master graphics module and the project's own rules):
+- The original behaviour must stay selectable, and no feature may change gameplay results, physics or timing
+  unless the player asks (fast-forward and unlocks are explicit player choices).
+- Feature code lives in the runtime/app (bridge, overlay, `src/runtime/game_options.cpp`), never in
+  generated code.
+- Test each feature with the windowed harness (`tools/dev/scripted_run.ps1`, `tools/dev/window_keys.ps1`)
+  over 3 runs.
+
+## Done
+
+| Feature | Where | Evidence |
+|---|---|---|
+| Hor+ widescreen at any window aspect, 4:3 or stretched HUD, menus stretched | gx_bridge / hle_widescreen | full-play runs, all courses |
+| Internal resolution up to 6x, MSAA 2-8x, anisotropic filtering 16x | Aurora config, F1 > Display | runs at 960p-2160p |
+| Dolphin-format texture packs, texture dumping | Aurora, F1 > Display | loader on by default |
+| F1 settings menu (also Esc, Z+Start, gamepad Back), pauses the game, gamepad-driven | overlay.cpp | window_keys run `keys2` |
+| Keyboard rebinding, any SDL gamepad, GameCube adapters | Aurora PAD, F1 > Controls | |
+| Rumble (game's PADControlMotor to SDL) | pad_input / main_window | wired, not yet felt on hardware |
+| Skip intro: Start pressed in the opening movie (logos still play, ~6 s) | game_options.cpp | 3/3 runs reach the title at ~10 s instead of ~14 s, no stray press |
+| Fast-forward: hold Tab / right stick click, 2-8x, hold or toggle, ">> 3x" indicator | hw.cpp retrace warp, main_window | 600 frames in 3.3 s at 3x |
+| Unlock all tours, modes and characters (F1 > Game) | game_options.cpp (0x8022A3CE / 0x8022A3CC) | write seen at retrace 4; same values played through all modes |
+| In-app updater (GitHub releases of 8bitninja64/ToadstoolReTour) | update_check.cpp | needs a first release |
+
+## Next (small, high value)
+
+1. **HUD at the screen edges in widescreen.** The community 16:9 code moves the HUD to the corners. In the bridge
+   this is a third HUD mode: 2D draws left of centre anchor left, right of centre anchor right (per draw, using
+   the vertex x range), so nothing is stretched.
+2. **Widescreen edge culling.** The Dolphin wiki notes "minor clipping" at the 16:9 edges that needs an extra
+   code. Check trees/objects popping in at the sides of the wide frame on each course, then widen the game's
+   view-frustum cull in CLV (the bridge already knows when CLV is loaded).
+3. **Discord Rich Presence** (opt-in): course, mode and hole from RAM (ball/hole state addresses from the cheat
+   map). The Discord SDK is a separate download; ship it only behind an option.
+4. **Quick restart hole / mulligan** as an F1 action in Practice and Stroke Play only (score rules stay intact
+   in Tournaments). Needs the game's own "retry" path, found with Ghidra.
+5. **Controller glyphs**: show Xbox/PlayStation labels in the F1 menu when such a pad is connected.
+
+## Later (large or risky)
+
+- **Online play.** The game is turn-based golf, so it suits a turn-authority model like Dolphin's "golf mode" and
+  Project Rio's Auto Golf Mode: only the player taking the shot has zero latency. It needs deterministic
+  replay of inputs across two recompiled instances (the scheduler is not deterministic yet: runs vary). Start by
+  making a single run deterministic (fixed retrace/thread order with MGTT_INPUT) before any networking.
+- **Higher frame rate / interpolation.** Gameplay already runs at 60 fps. Above 60 needs camera/object
+  interpolation between game frames; high effort, keep as research.
+- **Save states.** Snapshotting guest RAM, ARAM, scheduler and the host-side GX/audio state; possible but large.
+- **Shadow/effect resolution** upgrades: look at how the game renders its shadows (EFB copies) once a texture
+  pack/graphics pass is planned.
+- **Extra content** (for example the community mod's Shy Guy golfer) is out of scope: it changes game data.
+
+## Sources
+
+- Dolphin wiki, Mario Golf: Toadstool Tour (16:9 Gecko code and its clipping note): https://wiki.dolphin-emu.org/forum/Mario%20Golf:%20Toadstool%20Tour/embed
+- dew0001/toadstool-tour-mod (widescreen with HUD at the edges, everything unlocked): https://github.com/dew0001/toadstool-tour-mod
+- Dolphin netplay golf mode: https://dolphin-emu.org/blog/2019/04/06/netplay-server-browser/
+- Project Rio (online Toadstool Tour, Auto Golf Mode): https://www.projectrio.online/version-history

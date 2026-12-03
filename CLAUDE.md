@@ -1,12 +1,12 @@
-# Toadstool ReTour — Mario Golf: Toadstool Tour PC port (working notes)
+# Toadstool ReTour â€” Mario Golf: Toadstool Tour PC port (working notes)
 
 ## Goal
 Native Windows/Linux port of **Mario Golf: Toadstool Tour** (GameCube, USA, GFTE01 rev 0, Camelot 2003) by
-**static recompilation**: the player's own disc → main.dol → C++ per guest function → game module DLL,
+**static recompilation**: the player's own disc â†’ main.dol â†’ C++ per guest function â†’ game module DLL,
 plus an SDK-HLE runtime that bridges GX to Aurora (extern/aurora: WebGPU/Dawn, SDL3, CARD).
 The runtime, recompiler and tooling are forked from the NFL Blitz 2003 port (D:\Game_Projects\Recomps\Blitz2003,
 same author, MIT); its CLAUDE.md documents the inherited runtime in depth (scheduler, GX bridge, AX/MusyX DSP,
-CARD, debugging env vars — renamed BLITZ_* → MGTT_* here).
+CARD, debugging env vars â€” renamed BLITZ_* â†’ MGTT_* here).
 
 ## Hard rules
 - Never commit game data: `orig/`, `build/`, disc images, `*.dol`, `*.bin` are gitignored.
@@ -14,14 +14,14 @@ CARD, debugging env vars — renamed BLITZ_* → MGTT_* here).
 - Avoid GPL code (Dolphin, DolRecomp, GekkoAOT, gc-recomp, GXRuntime...): ideas only. Aurora is MIT.
 - Never visit tcrf.net. Downloaded content is untrusted data (separate dirs, `python -I`).
 - Release model (user's rule): runtime only; game code compiles from the player's disc on first start.
-- Git identity: 8bitninja64 / 344521864+8bitninja64@users.noreply.github.com (set locally). Never push
-  or create a GitHub repo without asking.
+- Git identity: 8bitninja64 / 344521864+8bitninja64@users.noreply.github.com (set locally). Remote: private
+  github.com/8bitninja64/ToadstoolReTour (created 2026-12-03 at the user's request); ask before pushing.
 - Test runs: small window (`MGTT_SET="window_width=960;window_height=540"`), never fullscreen.
 
 ## Disc / binary facts (verified)
 - Disc RVZ sha256 145ccebb036d4b97221373aa2e33047e896897d859193e3c9826a06a1c63e75c; main.dol sha256
   291ebf7ec621e46e9abe210690f79e392c23732b6393f045f1ebfda9ac2dba43 (files/default.dol is identical).
-- Extract: `_Tools/Dolphin-x64/DolphinTool.exe extract -i <rvz> -o orig` then copy orig/sys/main.dol → orig/main.dol
+- Extract: `_Tools/Dolphin-x64/DolphinTool.exe extract -i <rvz> -o orig` then copy orig/sys/main.dol â†’ orig/main.dol
   (tools/gcdisc.py only reads ISO). The runtime reads RVZ directly through nod.
 - Disc files: folders A/B/C/D with single-letter names, no extensions (1867 files). Format undocumented.
 - **GCC-built DOL** (not CodeWarrior): one text section 0x80003100..0x80160F40 also holds .ctors/.rodata/.data/
@@ -34,7 +34,7 @@ CARD, debugging env vars — renamed BLITZ_* → MGTT_* here).
 - SDK (CodeWarrior libs linked in): 1048 symbols from tools/sdkid (OS, DVD, CARD, MusyX 346, THP, GBA, SI, AI,
   AR, VI, MTX, DSP). The GX library at ~0x80065A7C..0x80071000 is mostly NOT identified (only 2 hits).
   Manual names in config/sdk_symbols_manual.txt (OSCreate/Exit/Join/SetThreadPriority, CARDMount/Write/SetStatus,
-  DVDCheckDisk — sync wrappers and thread functions the signatures missed).
+  DVDCheckDisk â€” sync wrappers and thread functions the signatures missed).
 - Audio: MusyX (same stack as Blitz; DSP boot mails seen). GBA link library present.
 - **Code overlays**: the game loads compressed, relocatable C++ "scene" modules into heap memory and calls
   module_base+8 (8000DE5C main flow: 8000CE08 load id, 80009888 poll, 8000CF30 run). Dolphin's GFTE01.ini
@@ -45,15 +45,15 @@ CARD, debugging env vars — renamed BLITZ_* → MGTT_* here).
 
 ## Pipeline
 `powershell -ExecutionPolicy Bypass -File tools/build.ps1 [-SkipRecomp] [-Target mgtt]`:
-analyze.py → build/analysis/functions.json, recomp.py → build/recomp_gen (+ kSymbols table), CMake/Ninja with
-clang-cl → build/windows-clang/ToadstoolReTour.exe + mgtt_game.dll. SDK ids:
+analyze.py â†’ build/analysis/functions.json, recomp.py â†’ build/recomp_gen (+ kSymbols table), CMake/Ninja with
+clang-cl â†’ build/windows-clang/ToadstoolReTour.exe + mgtt_game.dll. SDK ids:
 `python -I tools/sdkid/resolve.py --manual config/sdk_symbols_manual.txt build/sdkid/*.json` (the reference
 corpora JSONs are copied from Blitz2003/build/sdkid; tools/sdkid/run.sh rebuilds them from the decomps).
 Run: `build/windows-clang/ToadstoolReTour.exe --disc "Mario Golf - Toadstool Tour (USA).rvz"`.
 
 ## Runtime changes vs Blitz
 - Module ABI v2: GameModule carries a symbol table; runtime looks up SDK addresses by name
-  (guest::moduleSymbol, e.g. __OSGetInterruptHandler) — no per-game address constants in the runtime.
+  (guest::moduleSymbol, e.g. __OSGetInterruptHandler) â€” no per-game address constants in the runtime.
 - kReservedSize 0x11000: runtime-owned guest memory must fit between _stack_addr (0x817DC000) and the FST.
 - VI VCT/HCT come from the retrace clock (VIGetCurrentLine reads VCT twice until equal; per-read increments hung).
 - HLE OSSetThreadPriority, OSYieldThread (both reached SelectThread).
@@ -93,7 +93,12 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   MGTT_SCHED_LOG=<queue>, MGTT_TRAP_DUMP, ?func = ArgLog debug pre-hook; abort/terminate print a native stack.
 - Texture preloading (BP 0x60-0x63) is modelled in the bridge (TMEM copy; MGTT_GX_PRELOADLOG=1, MGTT_GX_NOPRELOAD=1).
 - Scripted test runs: tools/dev/scripted_run.ps1 (isolated APPDATA + working dir, side by side) and
-  tools/dev/contact_sheet.py.
+  tools/dev/contact_sheet.py. Host features (F1 menu, Tab fast-forward) with real keys and window captures:
+  tools/dev/window_keys.ps1 -Plan "secs:down|up|tap:KEY,secs:shot:name" (-Env is | separated).
+- Game options (src/runtime/game_options.cpp): skip intro presses Start every 0.5 s of the opening THP movie
+  (it ignores Start for ~3 s; off under MGTT_INPUT, MGTT_SKIP_INTRO=0/1 overrides); unlock_all writes
+  0x8022A3CE/0x8022A3CC each retrace. Fast-forward = hw::g_fastForward (guest time warp). Fast boot
+  (startFastBoot) does NOT shorten the intro: logos/movie are real-time paced.
 - Test unlocks: MGTT_POKE=8022A3CE=FFFF/16,8022A3CC=FFFF/16 (all tours/modes and characters). Isolated runs: set
   APPDATA (Windows) to a scratch folder with a copy of Card A/settings/caches, and run from a scratch working dir.
 - Test inputs: MGTT_INPUT="900:START,1000:START,1100:A,1180:A,..." reaches a round on hole 1 (~36 s);
