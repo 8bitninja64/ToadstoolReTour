@@ -27,6 +27,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <algorithm>
 
 namespace gxbridge {
 
@@ -157,6 +158,38 @@ private:
   void draw(const uint8_t* p, uint32_t size);
   void indexedXf(const uint8_t* p);
   void endFrame();
+
+  // In-match HUD placement (hud = edges, hud_scale): every in-match 2D draw of a frame with
+  // 3D is recorded with its byte range in m_out and its box in the game's NDC. At the end of the frame
+  // the records are grouped (boxes that touch), each group gets an anchor, and projection blocks are
+  // inserted into m_out around runs of draws that move: the moved projection before, the one in effect
+  // after. Nothing is inserted when no record moves (hud = centered: the stream is unchanged).
+  struct HudRec {
+    size_t start, end;      // bytes in m_out (start before the draw's texture loads)
+    float x0, x1, y0, y1;   // NDC box under the game's own projection
+    uint32_t proj[7];       // the game's projection at the draw
+    float kx, ky;           // the scale emitted with it (projScale)
+    uint32_t seq0, seq1, drawIdx, count, tex, blend, prim, fmt;  // seq before / after the draw
+    bool after3d, scissored, veto, world;
+    bool moving = false;    // not at the same place last frame (scrolling text, sliding panels, cursors)
+    bool attached = false;  // overlaps a wide bar (the power meter): bx0..bx1 is the bar's x range
+    float bx0 = 0, bx1 = 0;
+  };
+  std::vector<HudRec> m_hud;
+  struct HudPrev {
+    uint32_t tex, count, prim;
+    float x0, x1, y0, y1;
+  };
+  std::vector<HudPrev> m_hudPrev;  // last frame's records (moving test)
+  uint32_t m_hudSeq = 0;  // +1 on every projection write and every draw: equal seq = nothing in between
+  uint32_t m_scis0 = 0, m_scis1 = 0;  // BP 0x20/0x21 (scissor top-left / bottom-right, +342)
+  uint32_t m_bp22 = 0;                // line width (bits 0-7) / point size (bits 8-15), 1/6 pixel
+  std::string m_vpLog;                // MGTT_HUD_LOG: viewports of the frame
+  std::vector<widescreen::ScreenPoint> m_points, m_pointsPrev;  // world-to-screen points (hle_widescreen)
+  bool hudRecording() const;
+  bool ndcBox(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs, uint32_t vat, float& x0, float& x1,
+              float& y0, float& y1) const;
+  void commitHud();
 
   // Vertex arrays (CP array numbering: 0 POS, 1 NRM, 2-3 CLR, 4-11 TEX, 12-15 XF arrays).
   struct Array {
@@ -660,6 +693,9 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
     }
     break;
   case 0x00: m_genMode = v & 0xFFFFFF; break;
+  case 0x20: m_scis0 = v & 0xFFFFFF; break;
+  case 0x22: m_bp22 = v & 0xFFFFFF; break;
+  case 0x21: m_scis1 = v & 0xFFFFFF; break;
   case 0xC0: m_tevC0 = v & 0xFFFFFF; break;
   case 0xC1: m_tevA0 = v & 0xFFFFFF; break;
   case 0x40: m_bp40 = v & 0xFFFFFF; break;
@@ -679,6 +715,21 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
     if (noCopy) return;
     uint32_t left = field(m_copySrc, 10, 0), top = field(m_copySrc, 10, 10);
     uint32_t w = field(m_copySize, 10, 0) + 1, h = field(m_copySize, 10, 10) + 1;
+    // 2D drawn under a small copy (a sampled spot, an element rendered to a texture) must stay where the
+    // game put it: the copy reads those pixels. Full-screen captures read the frame as shown and do not
+    // pin anything. The rect is the game's own (640x480 EFB pixels).
+    static const bool hudLog = getenv("MGTT_HUD_LOG") != nullptr;
+    if (hudLog && m_vpLog.size() < 4000) {
+      char b[96];
+      snprintf(b, sizeof b, " [copy d%u %u,%u %ux%u after %zu recs]", m_drawInFrame, left, top, w, h, m_hud.size());
+      m_vpLog += b;
+    }
+    if (!m_hud.empty() && w * h < 320 * 240) {
+      const float nx0 = left / 320.0f - 1, nx1 = (left + w) / 320.0f - 1;
+      const float ny1 = 1 - top / 240.0f, ny0 = 1 - (top + h) / 240.0f;
+      for (HudRec& r : m_hud)
+        if (r.x0 < nx1 && nx0 < r.x1 && r.y0 < ny1 && ny0 < r.y1) r.veto = true;
+    }
     bool mip = v & (1u << 9);
     uint32_t pe = field(v, 3, 4) | (field(v, 1, 3) << 3);
     bool intensity = v & (1u << 15);
@@ -813,6 +864,7 @@ void Bridge::draw(const uint8_t* p, uint32_t size) {
     std::string list = std::string(",") + skipFmt + ",";
     if (list.find(key) != std::string::npos) return;
   }
+  const size_t outStart = m_out.size();
   flushTextures();
   // MGTT_BLEND_LOG: per-frame histogram of (blend mode BP 0x41, alpha compare BP 0xF3, pixel format BP 0x43).
   static const bool blendLog = getenv("MGTT_BLEND_LOG") != nullptr;
@@ -929,6 +981,7 @@ void Bridge::draw(const uint8_t* p, uint32_t size) {
   // (debugging; draw order varies from run to run, vertex counts do not).
   static const char* paint = getenv("MGTT_GX_PAINT");
   uint32_t drawIndex = m_drawInFrame++;
+  const uint32_t seq0 = m_hudSeq++;
   if (paint) {
     char key[16], keyN[16];
     snprintf(key, sizeof(key), ",%u,", drawIndex);
@@ -978,7 +1031,33 @@ void Bridge::draw(const uint8_t* p, uint32_t size) {
     return;
   }
   if (!stretch) {
+    const bool rec = m_projType == 1 && hudRecording();
     putRaw(p, size);
+    float x0, x1, y0, y1;
+    const uint32_t prim = (p[0] >> 3) & 7;
+    if (rec && m_hud.size() < 4096 && ndcBox(p, count, attrs, vat, x0, x1, y0, y1)) {
+      // All vertices on one spot draws nothing (the game issues such strips between its sprites):
+      // not recorded, and a run of moved draws may go on across it.
+      if (x0 == x1 && y0 == y1 && prim < 5) {
+        m_hudSeq = seq0;
+        return;
+      }
+      // Points and lines: the box grows by half the point size / line width (BP 0x22, 1/6 pixel units).
+      if (prim >= 5) {
+        const float half = (prim == 7 ? field(m_bp22, 8, 8) : field(m_bp22, 8, 0)) / 12.0f;
+        x0 -= half / 320.0f, x1 += half / 320.0f, y0 -= half / 240.0f, y1 += half / 240.0f;
+      }
+      static const bool hudLog = getenv("MGTT_HUD_LOG") != nullptr;
+      const uint32_t fmtInfo = hudLog ? attrs[gxfifo::kAttrPos].type << 12 | gxfifo::vatReg(0, vat) & 0x1FF | (attrs[0].type ? 0x800 : 0) : 0;
+      HudRec r{outStart, m_out.size(), x0, x1, y0, y1, {}, m_projKx, m_projKy, seq0, m_hudSeq, drawIndex, count,
+               m_tex[0].image0, m_bp41 & 0xFFFF, prim, fmtInfo, m_frameHas3d, false, false, false};
+      // Scissor: x in bits 12-22, y in bits 0-10, both +342; full = the 640x480 EFB.
+      const int sx0 = (int)field(m_scis0, 11, 12) - 342, sy0 = (int)field(m_scis0, 11, 0) - 342;
+      const int sx1 = (int)field(m_scis1, 11, 12) - 342, sy1 = (int)field(m_scis1, 11, 0) - 342;
+      r.scissored = sx0 > 2 || sy0 > 2 || sx1 < 637 || sy1 < 477;
+      memcpy(r.proj, m_proj, sizeof r.proj);
+      m_hud.push_back(r);
+    }
     return;
   }
   float kx, ky;
@@ -1065,6 +1144,7 @@ void Bridge::projScale(uint32_t type, float& kx, float& ky) const {
 // scaled by kx and the vertical ones by ky (1 = the game's own bits).
 void Bridge::putProj(float kx, float ky) {
   m_projKx = kx, m_projKy = ky;
+  m_hudSeq++;  // a HUD run must not span a projection the bridge emitted itself
   put8(0x10);
   put32(0x00061020);
   for (int i = 0; i < 7; i++) {
@@ -1078,6 +1158,327 @@ void Bridge::putProj(float kx, float ky) {
     }
     put32(bits);
   }
+}
+
+// HUD placement (see HudRec). Records are taken for in-match 2D outside render-to-texture passes, and
+// only when a setting moves something (or MGTT_HUD_LOG asks): hud = centered at 100% records nothing.
+bool Bridge::hudRecording() const {
+  if (!m_inMatch || m_menuMode || m_offscreen) return false;
+  static const bool log = getenv("MGTT_HUD_LOG") != nullptr;
+  if (log) return true;
+  const settings::Settings& st = settings::get();
+  if (st.hud == settings::Hud2D::Stretched) return false;
+  return (st.widescreen && st.hud == settings::Hud2D::Edges) || st.hudScale != 100;
+}
+
+// The NDC box of a 2D draw under the game's own (orthographic) projection, with the position matrix
+// current at the draw (direct or indexed positions, per-vertex PNMTXIDX).
+bool Bridge::ndcBox(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs, uint32_t vat, float& x0, float& x1,
+                    float& y0, float& y1) const {
+  const gxfifo::Attr& pos = attrs[gxfifo::kAttrPos];
+  if (!pos.type || count == 0) return false;
+  const uint32_t vatA = gxfifo::vatReg(0, vat), fmt = field(vatA, 3, 1);
+  if (fmt > 4) return false;
+  const int comps = field(vatA, 1, 0) ? 3 : 2;
+  const float q = 1.0f / float(1u << field(vatA, 5, 4));
+  static const int csz[5] = {1, 1, 2, 2, 4};
+  uint32_t off = 0, stride = 0;
+  for (int i = 0; i < gxfifo::kNumAttrs; i++) {
+    if (i < gxfifo::kAttrPos) off += attrs[i].size;
+    stride += attrs[i].size;
+  }
+  auto f32 = [](uint32_t b) {
+    float f;
+    memcpy(&f, &b, 4);
+    return f;
+  };
+  auto comp = [&](const uint8_t* e, int c) -> float {
+    e += c * csz[fmt];
+    switch (fmt) {
+    case 0: return e[0] * q;
+    case 1: return (int8_t)e[0] * q;
+    case 2: return (uint16_t)(e[0] << 8 | e[1]) * q;
+    case 3: return (int16_t)(e[0] << 8 | e[1]) * q;
+    default: return f32(be32(e));
+    }
+  };
+  const float p0 = f32(m_proj[0]), p1 = f32(m_proj[1]), p2 = f32(m_proj[2]), p3 = f32(m_proj[3]);
+  x0 = y0 = 1e9f, x1 = y1 = -1e9f;
+  const uint8_t* v = p + 3;
+  for (uint32_t n = 0; n < count; n++, v += stride) {
+    const uint8_t* e;
+    if (pos.type == 1) e = v + off;
+    else {
+      const uint32_t idx = pos.type == 2 ? v[off] : (uint32_t)v[off] << 8 | v[off + 1];
+      e = hostPhys(m_arrays[0].base + idx * m_arrays[0].stride);
+    }
+    const float x = comp(e, 0), y = comp(e, 1), z = comps == 3 ? comp(e, 2) : 0.0f;
+    const uint32_t row = attrs[0].type ? (v[0] & 63) : (m_mtxIdxA & 63);
+    const uint32_t* m = &m_xfMtx[row * 4];
+    const float ex = f32(m[0]) * x + f32(m[1]) * y + f32(m[2]) * z + f32(m[3]);
+    const float ey = f32(m[4]) * x + f32(m[5]) * y + f32(m[6]) * z + f32(m[7]);
+    float cx = p0 * ex + p1, cy = p2 * ey + p3;
+    if (m_projType == 0) {  // perspective: p1/p3 multiply eye z, then the divide by -z
+      const float ez = f32(m[8]) * x + f32(m[9]) * y + f32(m[10]) * z + f32(m[11]);
+      if (!(ez < 0.0f)) return false;
+      cx = (p0 * ex + p1 * ez) / -ez, cy = (p2 * ey + p3 * ez) / -ez;
+    }
+    x0 = std::min(x0, cx), x1 = std::max(x1, cx), y0 = std::min(y0, cy), y1 = std::max(y1, cy);
+  }
+  return std::isfinite(x0) && std::isfinite(x1) && std::isfinite(y0) && std::isfinite(y1);
+}
+
+// Writes a whole projection block: words 0-1 as p*ax (+bx on the offset), 2-3 as p*ay (+by), 4-6 as the
+// game wrote them. With bx = by = 0 the bytes equal putProj(ax, ay).
+static void encodeProj(uint8_t* out, const uint32_t proj[7], float ax, float bx, float ay, float by) {
+  out[0] = 0x10;
+  const uint32_t hdr = 0x00061020;
+  for (int b = 0; b < 4; b++) out[1 + b] = (uint8_t)(hdr >> (24 - 8 * b));
+  for (int i = 0; i < 7; i++) {
+    uint32_t bits = proj[i];
+    if (i < 4) {
+      const float k = i < 2 ? ax : ay, add = i == 1 ? bx : i == 3 ? by : 0.0f;
+      if (k != 1.0f || add != 0.0f) {
+        float f;
+        memcpy(&f, &bits, 4);
+        if (k != 1.0f) f *= k;
+        if (add != 0.0f) f += add;
+        memcpy(&bits, &f, 4);
+      }
+    }
+    for (int b = 0; b < 4; b++) out[5 + 4 * i + b] = (uint8_t)(bits >> (24 - 8 * b));
+  }
+}
+
+void Bridge::commitHud() {
+  m_pointsPrev.swap(m_points);
+  widescreen::takePoints(m_points);
+  if (m_hud.empty()) return;
+  // MGTT_HUD_LOG=<every n frames>[,<from frame>]: records, groups and inserts of those frames (60 at most).
+  static const int logEvery = getenv("MGTT_HUD_LOG") ? std::max(1, atoi(getenv("MGTT_HUD_LOG"))) : 0;
+  static const uint32_t logFrom =
+      getenv("MGTT_HUD_LOG") && strchr(getenv("MGTT_HUD_LOG"), ',') ? (uint32_t)atoi(strchr(getenv("MGTT_HUD_LOG"), ',') + 1) : 0;
+  static int logged = 0;
+  const bool log = logEvery && m_frameSerial >= logFrom && m_frameSerial % (uint32_t)logEvery == 0 && logged < 60;
+  if (!m_frameHas3d) {  // pure 2D in-match screens (play select, results) stay as they are
+    if (log) LOG_INFO("HUD frame %u: %zu 2D draws, no 3D: unchanged", m_frameSerial, m_hud.size());
+    m_hud.clear();
+    m_hudPrev.clear();
+    return;
+  }
+  // The playing HUD comes with labels placed on world points (PIN marker, aim distances): frames whose
+  // 2D has none of those (the hole intro over a still of the course, transitions) stay as the game made
+  // them, as they are composed for the 4:3 frame.
+  if (m_points.empty() && m_pointsPrev.empty()) {
+    if (log) LOG_INFO("HUD frame %u: %zu 2D draws, no world points: unchanged", m_frameSerial, m_hud.size());
+    m_hud.clear();
+    m_hudPrev.clear();
+    return;
+  }
+  const settings::Settings& st = settings::get();
+  // Thresholds in game NDC (the 4:3 frame is -1..1 both ways), tuned on MGTT_HUD_LOG dumps of hole 1
+  // (tee, swing, flight, green, putting, messages). MGTT_HUD_* override them for tuning.
+  auto envf = [](const char* k, float d) { return getenv(k) ? (float)atof(getenv(k)) : d; };
+  static const float gap = envf("MGTT_HUD_GAP", 0.006f);    // boxes this close are one element
+  static const float dead = envf("MGTT_HUD_DEAD", 0.30f);   // groups centred within it stay put
+  static const float ramp = envf("MGTT_HUD_RAMP", 0.30f);   // ...and get the full edge shift beyond dead + ramp
+  static const float bigW = envf("MGTT_HUD_WIDE", 1.6f), bigH = envf("MGTT_HUD_TALL", 1.2f);
+  const size_t n = m_hud.size();
+  // World-anchored 2D: a box holding a point the world-to-screen function returned this or last frame.
+  for (HudRec& r : m_hud)
+    for (const auto* pts : {&m_points, &m_pointsPrev})
+      for (const widescreen::ScreenPoint& pt : *pts) {
+        const float px = pt.x / 320.0f - 1, py = 1 - pt.y / 240.0f;
+        if (px >= r.x0 - 0.02f && px <= r.x1 + 0.02f && py >= r.y0 - 0.02f && py <= r.y1 + 0.02f) r.world = true;
+      }
+  // Groups of draws that form one element. Boxes join when they overlap or nearly touch; wide bars (the
+  // power meter, message bands) only on a real overlap; draws of one text line (text-sized, similar
+  // height, overlapping rows) also across the space between words. Full-screen draws (fades, backdrops)
+  // join nothing and never move. Two rules keep separate elements apart where they touch:
+  // - moving draws (not at the same place last frame: scrolling messages, sliding panels, meter cursors)
+  //   join only each other, or a resting bar they lie on (the cursor on the meter);
+  // - a draw lying on a bar (the golfer icon at the meter's end) joins other draws only when their
+  //   centre is within the bar's span, so the club panel beside the meter stays a separate element.
+  auto screen = [](const HudRec& r) { return r.x1 - r.x0 >= 1.9f && r.y1 - r.y0 >= 1.9f; };
+  auto big = [&](const HudRec& r) { return r.x1 - r.x0 >= bigW || r.y1 - r.y0 >= bigH; };
+  auto isBar = [&](const HudRec& r) { return r.x1 - r.x0 >= 0.8f && !screen(r); };
+  auto overlaps = [](const HudRec& a, const HudRec& b) { return a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1; };
+  for (HudRec& r : m_hud) {
+    r.moving = true;
+    for (const HudPrev& q : m_hudPrev)
+      if (q.tex == r.tex && q.count == r.count && q.prim == r.prim && std::fabs(q.x0 - r.x0) < 0.002f &&
+          std::fabs(q.x1 - r.x1) < 0.002f && std::fabs(q.y0 - r.y0) < 0.002f && std::fabs(q.y1 - r.y1) < 0.002f) {
+        r.moving = false;
+        break;
+      }
+  }
+  m_hudPrev.clear();
+  for (const HudRec& r : m_hud) m_hudPrev.push_back({r.tex, r.count, r.prim, r.x0, r.x1, r.y0, r.y1});
+  for (HudRec& r : m_hud) {
+    if (isBar(r) || screen(r)) continue;
+    for (const HudRec& b : m_hud)
+      if (&b != &r && isBar(b) && b.moving == r.moving && overlaps(r, b)) {
+        r.bx0 = r.attached ? std::min(r.bx0, b.x0) : b.x0, r.bx1 = r.attached ? std::max(r.bx1, b.x1) : b.x1;
+        r.attached = true;
+      }
+  }
+  std::vector<uint32_t> parent(n);
+  for (uint32_t i = 0; i < n; i++) parent[i] = i;
+  auto find = [&](uint32_t i) {
+    while (parent[i] != i) i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  auto joins = [&](const HudRec& a, const HudRec& b) {
+    const bool barA = isBar(a), barB = isBar(b);
+    if (a.moving != b.moving) {  // only a moving draw on a resting bar
+      const HudRec& rest = a.moving ? b : a;
+      const HudRec& mov = a.moving ? a : b;
+      return isBar(rest) && !isBar(mov) && overlaps(a, b);
+    }
+    if (barA || barB) return overlaps(a, b);
+    if (a.attached != b.attached) {
+      const HudRec& att = a.attached ? a : b;
+      const HudRec& other = a.attached ? b : a;
+      const float cx = (other.x0 + other.x1) / 2;
+      if (cx < att.bx0 || cx > att.bx1) return false;
+    }
+    if (a.x0 <= b.x1 + gap && b.x0 <= a.x1 + gap && a.y0 <= b.y1 + gap && b.y0 <= a.y1 + gap) return true;
+    const float ha = a.y1 - a.y0, hb = b.y1 - b.y0;
+    if (ha > 0.01f && hb > 0.01f && ha < 0.12f && hb < 0.12f && ha < 2 * hb && hb < 2 * ha) {
+      const float yov = std::min(a.y1, b.y1) - std::max(a.y0, b.y0), hmin = std::min(ha, hb);
+      const float xgap = std::max(a.x0, b.x0) - std::min(a.x1, b.x1);
+      return yov >= 0.5f * hmin && xgap <= 0.8f * hmin;
+    }
+    return false;
+  };
+  for (uint32_t i = 0; i < n; i++) {
+    const HudRec& a = m_hud[i];
+    if (screen(a) || !a.after3d) continue;
+    for (uint32_t j = i + 1; j < n; j++) {
+      const HudRec& b = m_hud[j];
+      if (screen(b) || !b.after3d) continue;
+      if (joins(a, b)) parent[find(i)] = find(j);
+    }
+  }
+  struct Group {
+    float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+    bool hold = false, world = false, big = false, screen = false, before3d = false;
+    float shift = 0;  // edge HUD: the move toward the screen edge as a fraction of (1 - k), -1..1
+    float px = 0, py = 0;  // scaling pivot in game NDC
+    uint32_t draws = 0;
+  };
+  std::unordered_map<uint32_t, Group> groups;
+  for (uint32_t i = 0; i < n; i++) {
+    Group& g = groups[find(i)];
+    const HudRec& r = m_hud[i];
+    g.x0 = std::min(g.x0, r.x0), g.x1 = std::max(g.x1, r.x1), g.y0 = std::min(g.y0, r.y0), g.y1 = std::max(g.y1, r.y1);
+    g.hold |= r.veto || r.scissored;
+    g.world |= r.world;
+    g.big |= big(r);
+    g.screen |= screen(r);
+    g.before3d |= !r.after3d;
+    g.draws++;
+  }
+  // The shift and the pivot follow the group's centre continuously, so panels that slide in or out
+  // and scrolling messages move smoothly instead of jumping between centre and edge.
+  auto ramp01 = [](float v) { return v <= 0 ? 0.0f : v >= 1 ? 1.0f : v; };
+  for (auto& [id, g] : groups) {
+    const float cx = (g.x0 + g.x1) / 2, cy = (g.y0 + g.y1) / 2;
+    g.shift = (cx < 0 ? -1.0f : 1.0f) * ramp01((std::fabs(cx) - dead) / ramp);
+    g.px = std::max(-1.0f, std::min(1.0f, cx / (dead + ramp)));
+    g.py = std::max(-1.0f, std::min(1.0f, cy / (dead + ramp)));
+  }
+  // A tall panel over the course (the pause menu, the scorecard) makes the frame a menu: everything
+  // stays where the game puts it.
+  bool menu = false;
+  for (auto& [id, g] : groups)
+    if (!g.screen && g.y1 - g.y0 >= bigH && g.x0 > -1.5f && g.x1 < 1.5f) menu = true;
+  const bool edges = st.widescreen && st.hud == settings::Hud2D::Edges;
+  const float h = st.hud == settings::Hud2D::Stretched ? 1.0f : st.hudScale / 100.0f;
+  // The projection terms for record i: x' = ax * x + bx, y' = ay * y + by on the game's NDC (before the
+  // emitted scale k). Returns false when the record keeps the projection in effect.
+  auto xform = [&](uint32_t i, float& ax, float& bx, float& ay, float& by) {
+    const HudRec& r = m_hud[i];
+    const Group& g = groups[find(i)];
+    ax = r.kx, bx = 0, ay = r.ky, by = 0;
+    if (!r.after3d || g.before3d || r.veto || g.screen || menu) return false;
+    if (g.hold || g.world || g.big) return false;
+    // Scale about the group's pivot in game NDC, then move toward the screen edge:
+    // X = k * (h * x + px * (1 - h)) + shift * (1 - k).
+    ax = r.kx * h;
+    bx = r.kx * g.px * (1 - h) + (edges ? g.shift * (1 - r.kx) : 0.0f);
+    ay = r.ky * h;
+    by = r.ky * g.py * (1 - h);
+    return ax != r.kx || bx != 0 || ay != r.ky || by != 0;
+  };
+  if (log) {
+    logged++;
+    LOG_INFO("HUD frame %u: %zu 2D draws, %zu points (+%zu prev), %zu groups%s", m_frameSerial, n, m_points.size(),
+             m_pointsPrev.size(), groups.size(), menu ? " (menu: unchanged)" : "");
+    for (const auto* pts : {&m_points, &m_pointsPrev})
+      for (const widescreen::ScreenPoint& pt : *pts) LOG_INFO("HUD   point %.1f,%.1f", pt.x, pt.y);
+    for (uint32_t i = 0; i < n; i++) {
+      const HudRec& r = m_hud[i];
+      LOG_INFO("HUD   rec %u draw %u n %u p%u v%04X tex %ux%u f%u blend %04X x %.3f..%.3f y %.3f..%.3f grp %u%s%s%s%s k %.3f%s%s", i,
+               r.drawIdx, r.count, r.prim, r.fmt, field(r.tex, 10, 0) + 1, field(r.tex, 10, 10) + 1, field(r.tex, 4, 20), r.blend, r.x0,
+               r.x1, r.y0, r.y1, find(i), r.after3d ? "" : " pre3d", r.scissored ? " scis" : "", r.veto ? " veto" : "",
+               r.world ? " world" : "", r.kx, r.moving ? " mov" : "", r.attached ? " att" : "");
+    }
+    LOG_INFO("HUD   viewports:%s", m_vpLog.c_str());
+    for (auto& [id, g] : groups)
+      LOG_INFO("HUD   grp %u: %u draws x %.3f..%.3f y %.3f..%.3f shift %.2f%s%s%s%s%s", id, g.draws, g.x0, g.x1, g.y0, g.y1,
+               g.shift, g.hold ? " hold" : "", g.world ? " world" : "", g.big ? " big" : "", g.screen ? " screen" : "",
+               g.before3d ? " pre3d" : "");
+  }
+  // Insertions: the moved projection before each run of consecutive moved draws with the same transform
+  // and game projection, the projection in effect after it.
+  struct Ins {
+    size_t at;
+    uint8_t bytes[33];
+  };
+  std::vector<Ins> ins;
+  float pax = 0, pbx = 0, pay = 0, pby = 0;
+  bool open = false;
+  for (uint32_t i = 0; i < n; i++) {
+    float ax, bx, ay, by;
+    const bool moves = xform(i, ax, bx, ay, by);
+    const HudRec& r = m_hud[i];
+    const bool joins = open && moves && i > 0 && r.seq0 == m_hud[i - 1].seq1 && ax == pax && bx == pbx && ay == pay &&
+                       by == pby;
+    if (open && !joins) {  // close the previous run
+      const HudRec& q = m_hud[i - 1];
+      ins.push_back({q.end, {}});
+      encodeProj(ins.back().bytes, q.proj, q.kx, 0, q.ky, 0);
+      open = false;
+    }
+    if (moves && !open) {
+      ins.push_back({r.start, {}});
+      encodeProj(ins.back().bytes, r.proj, ax, bx, ay, by);
+      open = true;
+    }
+    pax = ax, pbx = bx, pay = ay, pby = by;
+  }
+  if (open) {
+    const HudRec& q = m_hud[n - 1];
+    ins.push_back({q.end, {}});
+    encodeProj(ins.back().bytes, q.proj, q.kx, 0, q.ky, 0);
+  }
+  // In place, back to front: only the bytes after the first insertion point move.
+  if (!ins.empty()) {
+    const size_t old = m_out.size(), grow = ins.size() * 33;
+    m_out.resize(old + grow);
+    size_t src = old, dst = old + grow;
+    for (size_t k = ins.size(); k-- > 0;) {
+      const size_t len = src - ins[k].at;
+      dst -= len;
+      memmove(&m_out[dst], &m_out[ins[k].at], len);
+      src = ins[k].at;
+      dst -= 33;
+      memcpy(&m_out[dst], ins[k].bytes, 33);
+    }
+  }
+  if (log) LOG_INFO("HUD frame %u: %zu projection inserts", m_frameSerial, ins.size());
+  m_hud.clear();
 }
 
 // A viewport narrower than the 640-wide screen in a match is a render-to-texture pass (the shadow
@@ -1143,8 +1544,20 @@ void Bridge::xf(const uint8_t* p, uint32_t size) {
     else if (addr == 0x1018) m_mtxIdxA = val;
   }
   bool wasOffscreen = m_offscreen;
-  if (touchesVp) updateOffscreen();
+  if (touchesVp) {
+    updateOffscreen();
+    static const bool hudLog = getenv("MGTT_HUD_LOG") != nullptr;
+    if (hudLog && m_vpLog.size() < 2000) {
+      float vp[6];
+      memcpy(vp, m_vp, sizeof vp);
+      char b[96];
+      snprintf(b, sizeof b, " [d%u %.0fx%.0f at %.0f,%.0f]", m_drawInFrame, 2 * fabsf(vp[0]), 2 * fabsf(vp[1]),
+               vp[3] - 342 - fabsf(vp[0]), vp[4] - 342 - fabsf(vp[1]));
+      m_vpLog += b;
+    }
+  }
   bool touchesProj = first <= 0x1026 && first + count > 0x1020;
+  if (touchesProj) m_hudSeq++;
   if (touchesProj && first + count > 0x1026 && 5 + 4 * (0x1026 - first) + 4 <= size)
     m_projType = be32(p + 5 + 4 * (0x1026 - first));
   float kx = 1.0f, ky = 1.0f;
@@ -1215,6 +1628,8 @@ void Bridge::command(const uint8_t* p, uint32_t size) {
 }
 
 void Bridge::endFrame() {
+  commitHud();
+  m_vpLog.clear();
   if (m_arrayBytes > 0x00600000) {  // Aurora stages 8 MiB of storage (arrays) per frame
     static int reported = 0;
     if (reported++ < 20)

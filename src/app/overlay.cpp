@@ -318,11 +318,28 @@ bool drawDisplay(settings::Settings& st) {
   }
   ImGui::BeginDisabled(!st.widescreen);
   if (ImGui::Checkbox("Stretch menus to fill the screen", &st.stretchMenus)) changed = true;
-  int hud = st.hud == settings::Hud2D::Stretched ? 1 : 0;
-  if (ImGui::Combo("In-game HUD", &hud, "4:3 centered\0Stretched to fill\0")) {
-    st.hud = hud ? settings::Hud2D::Stretched : settings::Hud2D::Centered;
+  int hud = st.hud == settings::Hud2D::Stretched ? 1 : st.hud == settings::Hud2D::Edges ? 2 : 0;
+  if (ImGui::Combo("In-game HUD", &hud, "4:3 centered\0Stretched to fill\0At the screen edges\0")) {
+    st.hud = hud == 1 ? settings::Hud2D::Stretched : hud == 2 ? settings::Hud2D::Edges : settings::Hud2D::Centered;
     changed = true;
   }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("At the screen edges: the panels on the left and right of the 4:3 picture move to the\n"
+                      "corners of the wide screen; centre items, labels on the course and full-screen\n"
+                      "pictures stay where the game puts them.");
+  ImGui::EndDisabled();
+  ImGui::BeginDisabled(st.hud == settings::Hud2D::Stretched);
+  {
+    int pct = (int)st.hudScale;
+    if (ImGui::SliderInt("HUD size", &pct, 50, 100, pct == 100 ? "100% (original)" : "%d%%")) {
+      st.hudScale = (uint32_t)pct;
+      changed = true;
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("Shrinks the in-match HUD panels toward their corners. Not with the stretched HUD.");
+  }
+  ImGui::EndDisabled();
+  ImGui::BeginDisabled(!st.widescreen);
   if (ImGui::Checkbox("Widen the game's view (no pop-in at the sides)", &st.wideCamera)) changed = true;
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("The game's own camera covers the whole wide screen, so trees and objects at the\n"

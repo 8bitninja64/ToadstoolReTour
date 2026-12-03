@@ -8,7 +8,7 @@
 
 namespace settings {
 
-enum class Hud2D { Centered, Stretched };
+enum class Hud2D { Centered, Stretched, Edges };
 // How the rendered frame is scaled to the window. Auto: area (box) when it is larger than the window,
 // bicubic when smaller, a plain copy when equal.
 enum class Downscale { Auto, Bilinear, Area, Bicubic };
@@ -25,7 +25,8 @@ struct Settings {
   bool updateCheck = false;  // look for a newer release on GitHub at startup (off: no releases yet)
   // Display
   bool widescreen = true;      // Hor+ 3D at the window's aspect ratio
-  Hud2D hud = Hud2D::Centered;  // in-match 2D (HUD, play select): 4:3 centered or stretched
+  Hud2D hud = Hud2D::Centered;  // in-match 2D (HUD, play select): 4:3 centered, stretched, or at the screen edges
+  uint32_t hudScale = 100;      // in-match HUD size in percent, 50..100 (centered and edge HUDs)
   bool stretchMenus = true;     // front-end menus fill the screen (whole 4:3 frame stretched, zoomed over the margins)
   bool wideCamera = true;       // widescreen: the game's own camera is widened, so it culls against the wide view
   bool fullscreen = false;

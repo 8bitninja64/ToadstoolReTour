@@ -6,6 +6,8 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <vector>
 
 #include "ctx.h"
 #include "func_table.h"
@@ -15,6 +17,21 @@
 namespace widescreen {
 
 std::atomic<float> g_camAspectWide{0.0f}, g_camAspectPrev{0.0f}, g_camAspectBase{0.0f};
+
+namespace {
+std::mutex g_pointMutex;
+std::vector<ScreenPoint> g_points;  // since the last takePoints()
+}  // namespace
+
+void notePoint(float x, float y) {
+  std::lock_guard lk(g_pointMutex);
+  if (g_points.size() < 256) g_points.push_back({x, y});
+}
+void takePoints(std::vector<ScreenPoint>& out) {
+  std::lock_guard lk(g_pointMutex);
+  out.swap(g_points);
+  g_points.clear();
+}
 
 bool inMatch() {
   guest::DynamicCode d;
@@ -30,9 +47,19 @@ bool inQuarterBreak() { return false; }
 // and pulls them toward the centre. So for the centered HUD the x is given back in the game's own 4:3
 // space (exactly what the unwidened camera returned); the stretched HUD keeps the wide x, which lines
 // up with the 3D. MGTT_WIDE_POINT=0 turns this off (A/B tests).
+static void wideScreenPoint(guest::Ctx& c);
 HLE(WideScreenPoint) {
+  if (!c.r[3]) return;
+  wideScreenPoint(c);
+  // The point as the 2D will be placed (4:3 640x480 space for the centered and edge HUDs): the HUD
+  // classifier in the bridge keeps 2D drawn on such points (world-anchored labels) away from the edges.
+  const uint32_t out = c.r[5];
+  notePoint(guest::asF32(guest::rd32(out)), guest::asF32(guest::rd32(out + 4)));
+}
+
+static void wideScreenPoint(guest::Ctx& c) {
   static const bool off = getenv("MGTT_WIDE_POINT") && *getenv("MGTT_WIDE_POINT") == '0';
-  if (!c.r[3] || off) return;
+  if (off) return;
   const settings::Settings& st = settings::get();
   if (!st.widescreen || st.hud == settings::Hud2D::Stretched) return;
   const float base = g_camAspectBase.load(std::memory_order_relaxed);

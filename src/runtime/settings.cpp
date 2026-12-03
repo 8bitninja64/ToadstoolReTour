@@ -54,7 +54,11 @@ static void applySetting(const std::string& key, const std::string& v) {
   if (key == "disc") s.disc = v;
   else if (key == "disc_for") s.discFor = v;
   else if (key == "widescreen") s.widescreen = parseBool(v);
-  else if (key == "hud") s.hud = v == "stretched" ? Hud2D::Stretched : Hud2D::Centered;
+  else if (key == "hud") s.hud = v == "stretched" ? Hud2D::Stretched : v == "edges" ? Hud2D::Edges : Hud2D::Centered;
+  else if (key == "hud_scale") {
+    const int pct = atoi(v.c_str());
+    s.hudScale = (uint32_t)(pct < 50 ? 50 : pct > 100 ? 100 : pct);
+  }
   else if (key == "stretch_menus") s.stretchMenus = parseBool(v);
   else if (key == "wide_camera") s.wideCamera = parseBool(v);
   else if (key == "fullscreen") s.fullscreen = parseBool(v);
@@ -170,7 +174,9 @@ void save() {
       << "update_check = " << (s.updateCheck ? "on" : "off") << "   # look for a new release at startup (F1 > Update)\n"
       << "\n[display]\n"
       << "widescreen = " << (s.widescreen ? "on" : "off") << "   # Hor+ 3D at the window's aspect ratio\n"
-      << "hud = " << (s.hud == Hud2D::Stretched ? "stretched" : "centered") << "   # in-match HUD/2D: centered | stretched\n"
+      << "hud = " << (s.hud == Hud2D::Stretched ? "stretched" : s.hud == Hud2D::Edges ? "edges" : "centered")
+      << "   # in-match HUD/2D: centered (4:3) | stretched | edges (at the corners of the wide screen)\n"
+      << "hud_scale = " << s.hudScale << "   # in-match HUD size in percent, 50..100 (centered and edges)\n"
       << "stretch_menus = " << (s.stretchMenus ? "on" : "off") << "   # menus fill the 16:9 screen\n"
       << "wide_camera = " << (s.wideCamera ? "on" : "off") << "   # widescreen: the game's camera sees the whole wide view (no objects popping in at the sides)\n"
       << "fullscreen = " << (s.fullscreen ? "on" : "off") << "   # Alt+Enter / F11 toggles\n"

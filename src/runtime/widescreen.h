@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cmath>
 #include <initializer_list>
+#include <vector>
 
 namespace widescreen {
 
@@ -18,6 +19,14 @@ bool inQuarterBreak();
 extern std::atomic<float> g_camAspectWide, g_camAspectPrev;
 // The game's own camera aspect (1.218) while the wide camera is active, else 0.
 extern std::atomic<float> g_camAspectBase;
+
+// Screen points (640x480 space, as the 2D is placed) the game's world-to-screen function 0x8001EBAC
+// returned: 2D drawn on them (the PIN label, markers) is world-anchored and never moved to an edge.
+struct ScreenPoint {
+  float x, y;
+};
+void notePoint(float x, float y);
+void takePoints(std::vector<ScreenPoint>& out);  // the points since the last call
 
 // A perspective projection whose p11/p00 (= the aspect MTXPerspective was given) is the wide aspect we
 // wrote: the game already built it for the window, so the bridge must not narrow it again. Stateless
