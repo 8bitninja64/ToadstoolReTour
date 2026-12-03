@@ -12,8 +12,12 @@ See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md
 ## Playing
 - **F1** (or Esc, Z+Start on a GameCube pad, Back/View on a PC pad): settings menu, pauses the game.
   Display (widescreen, resolution and supersampling, anti-aliasing, anisotropic filtering and mip bias,
-  sharpening, colour and colour-blind filters, texture packs), Game (skip intro, fast-forward, unlock everything), Audio, Controls (rebinding),
-  Disc, Update.
+  sharpening, colour and colour-blind filters, texture packs), Game (skip intro, fast-forward, unlock everything,
+  Discord status), Audio, Controls (keyboard rebinding, gamepad remapping, button prompts), Disc, Update.
+  The menu's button hints follow the controller you used last (Xbox, PlayStation, Nintendo, GameCube or keyboard).
+- **Discord** (off by default): F1 > Game > Discord shows "In the menus" / "On the course" in your Discord status. It
+  talks only to the Discord app on your computer and needs your own application ID from discord.com/developers
+  (the application's name is what Discord shows; none ships with the game).
 - **F12**: screenshot of the game image at its rendered resolution, saved to the Screenshots folder in the
   user data folder (next to settings.ini).
 - **F9**: hide or show the in-match HUD (photo mode). F1 > Display also places the HUD at the screen edges and

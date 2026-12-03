@@ -117,6 +117,12 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   interpolation must record offsets after commitHud). Kept: full-screen, world-anchored (points from the 8001EBAC
   hook, widescreen::notePoint), small-copy, scissored, no-3D, no-world-point and tall-menu frames. MGTT_HUD_LOG=<n>[,<from>],
   MGTT_HUD_GAP/DEAD/RAMP/WIDE/TALL. The power-meter golfer icon overlaps the club panel: see the bar/moving rules.
+- Controls: pad_glyphs.cpp labels each GC button from Aurora's live mapping in the style of the device used last
+  (button_glyphs overrides); F1 > Controls remaps pad buttons (PADSetButtonMapping + PADSerializeMappings).
+  MGTT_VPAD=xbox360|xboxone|ps4|ps5|switch|generic attaches a virtual SDL gamepad, MGTT_VPAD_PLAN="secs:tap|down|up:btn"
+  presses it (secs from the first main-loop iteration). ImGui eats the first nav press after the menu opens.
+- Discord presence (discord_presence.cpp, opt-in, user's own client id): local IPC only. Tests: never a real
+  Discord; MGTT_DISCORD_IPC=\\.\pipe\<name> + `python -I tools/dev/fake_discord_ipc.py --name <name> --log x.jsonl`.
 - Texture preloading (BP 0x60-0x63) is modelled in the bridge (TMEM copy; MGTT_GX_PRELOADLOG=1, MGTT_GX_NOPRELOAD=1).
 - Scripted test runs: tools/dev/scripted_run.ps1 (isolated APPDATA + working dir, side by side) and
   tools/dev/contact_sheet.py. Host features (F1 menu, Tab fast-forward) with real keys and window captures:
