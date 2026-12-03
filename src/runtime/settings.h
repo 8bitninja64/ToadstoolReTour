@@ -34,6 +34,7 @@ struct Settings {
   bool wideCamera = true;       // widescreen: the game's own camera is widened, so it culls against the wide view
   uint32_t fov = 100;           // in-match field of view in percent of the game's own, 80..130 (game camera: culls too)
   float menuMaxAspect = 16.0f / 9.0f;  // stretched menus are pillarboxed beyond this aspect (ultrawide); 0 = no limit
+  bool hqEffects = false;       // the game's per-frame screen capture at full instead of half resolution
   bool fullscreen = false;
   bool vsync = false;
   uint32_t msaa = 4;            // 1, 2, 4, 8

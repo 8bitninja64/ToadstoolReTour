@@ -744,9 +744,19 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
     put32(top);
     put32(w);
     put32(h);
+    // hq_effects: the game's per-frame screen capture (640x480 -> 320x240 RGB565 with the box filter, read
+    // back through projective texgens: the glass-shatter camera transition and other screen effects) is
+    // resolved at the full internal resolution instead of half. Aurora finds copy textures by address and
+    // samples them with normalized coordinates, so the texture object's 320x240 still works; the RAM-hash
+    // bookkeeping below keeps the game's size. MGTT_HQ_EFFECTS=0/1 overrides (A/B tests).
+    bool full = false;
+    if (mip && m_inMatch && !m_offscreen && w >= 600 && h >= 440) {
+      static const char* hqEnv = getenv("MGTT_HQ_EFFECTS");
+      full = hqEnv ? *hqEnv == '1' : settings::get().hqEffects;
+    }
     aurora(GX_AURORA_LOAD_COPY_DST);
-    put32(mip ? w / 2 : w);
-    put32(mip ? h / 2 : h);
+    put32(mip && !full ? w / 2 : w);
+    put32(mip && !full ? h / 2 : h);
     put32(fmt);
     put8(mip ? 1 : 0);
     aurora(GX_AURORA_LOAD_COPY_DEST);
@@ -759,9 +769,9 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
       if (copyLog) {
         float vp[6];
         memcpy(vp, m_vp, sizeof(vp));
-        LOG_INFO("GX copy -> %08X %ux%u fmt %X (%u bytes) from %u,%u %ux%u; viewport %.0fx%.0f at %.0f,%.0f%s proj %u",
+        LOG_INFO("GX copy -> %08X %ux%u fmt %X (%u bytes) from %u,%u %ux%u; viewport %.0fx%.0f at %.0f,%.0f%s proj %u%s",
                  m_copyDest, cw, ch, fmt, size, left, top, w, h, 2 * fabsf(vp[0]), 2 * fabsf(vp[1]),
-                 vp[3] - 342 - fabsf(vp[0]), vp[4] - 342 - fabsf(vp[1]), m_offscreen ? " (offscreen)" : "", m_projType);
+                 vp[3] - 342 - fabsf(vp[0]), vp[4] - 342 - fabsf(vp[1]), m_offscreen ? " (offscreen)" : "", m_projType, full ? " (full res)" : "");
       }
     }
     break;

@@ -547,6 +547,10 @@ bool drawDisplay(settings::Settings& st) {
       ImGui::SetTooltip("Negative = sharper distant textures (can shimmer), positive = softer.\n"
                         "Mipmapped 3D textures only; applies immediately.");
   }
+  changed |= ImGui::Checkbox("Full-resolution screen effects", &st.hqEffects);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("The game's screen-capture effects (such as the glass-shatter camera change) use the\n"
+                      "full picture instead of the original half-resolution copy. Applies immediately.");
   changed |= ImGui::Checkbox("Load texture packs (Textures/GFTE01)", &st.texturePacks);
   nextStartNote();
   changed |= ImGui::Checkbox("Dump textures (for pack makers)", &st.dumpTextures);
