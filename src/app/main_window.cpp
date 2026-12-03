@@ -855,8 +855,8 @@ int main(int argc, char** argv) {
     const int64_t P = 1001000000ll / 60;
     const int64_t lateBy = !interp && K > 1 && curMeta.eligible ? (int64_t)(K - 1) * P / K : 0;
     int64_t base = 0;
-    double work = 0;
-    const unsigned long long frameId = consumedFrames;  // shots of every sub-frame carry the game frame's number  // ms of begin + process + end over the sub-frames (dynamic K guard)
+    double work = 0;  // ms of begin + process + end over the sub-frames (dynamic K guard)
+    const unsigned long long frameId = consumedFrames;  // shots of every sub-frame carry the game frame's number
     for (int j = 0; j < n; j++) {
       const bool last = j == n - 1;
       const float alpha = forceAlpha >= 0.0f ? forceAlpha : (float)(j + 1) / n;

@@ -22,6 +22,7 @@ namespace screenshot {
 namespace {
 
 bool g_requested = false;  // waiting for Aurora's pixels
+std::chrono::steady_clock::time_point g_requestedAt;
 std::mutex g_doneMutex;
 std::string g_done;  // the notice for a finished (or failed) save, shown by the main thread
 std::atomic_int g_saving{0};
@@ -70,6 +71,7 @@ std::string timestamp() {
 void request() {
   if (g_requested || g_saving.load() > 2) return;  // one at a time (a few may still be writing)
   g_requested = true;
+  g_requestedAt = std::chrono::steady_clock::now();
   aurora_request_screenshot();
 }
 
@@ -84,7 +86,15 @@ void poll() {
   if (!g_requested) return;
   uint8_t* pixels = nullptr;
   uint32_t w = 0, h = 0;
-  if (!aurora_take_screenshot(&pixels, &w, &h)) return;
+  if (!aurora_take_screenshot(&pixels, &w, &h)) {
+    // A readback that never arrives (failed map, no frame presented) must not block later F12 presses.
+    if (std::chrono::steady_clock::now() - g_requestedAt > std::chrono::seconds(5)) {
+      g_requested = false;
+      LOG_WARN("screenshot: no image from the renderer after 5 s");
+      overlay::notify("Could not take the screenshot", 3.0);
+    }
+    return;
+  }
   g_requested = false;
   namespace fs = std::filesystem;
   const fs::path dir = fs::u8path(overlay::screenshotFolder());
