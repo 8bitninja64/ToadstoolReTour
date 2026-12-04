@@ -22,6 +22,8 @@ struct Settings {
   std::string discFor;  // the game folder `disc` was chosen for: another copy of the game asks again
   bool skipLogos = true;  // fast-forward the logo screens and the intro movie at boot
   bool unlockAll = false;  // all tours, modes and characters (written each frame; saved by the game's autosave)
+  bool perfectImpact = false;      // cheat: Auto shots always get the perfect impact (game debug flag 41)
+  bool infinitePowerShots = false; // cheat: power shots are never used up
   uint32_t fastForward = 3;  // speed while the fast-forward key is held (Tab / gamepad right stick click): 2..8
   bool fastForwardToggle = false;  // the key toggles fast-forward instead of holding it
   bool updateCheck = false;  // look for a newer release on GitHub at startup (off: no releases yet)

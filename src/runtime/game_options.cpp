@@ -92,8 +92,46 @@ static void wideCamera() {
   }
 }
 
+// Perfect impact (cheat). The shot meter (gameplay module .bss 0x80523CA4; +0x34 = the golfer's struct) keeps
+// the impact offset at +0x08. In Auto mode, after the power press, the meter update 0x8046E440 writes a random
+// offset there every frame (about -2..2: the cursor wobbling around the sweet spot) and the shot takes it at
+// impact; the game zeroes that offset when its debug switch 41 is set (0x80018B78 reads bit (id & 15) of
+// halfword (id >> 4) of the table at 0x8023F9F8: bit 9 of 0x8023F9FC). With the switch the impact offset stays
+// 0 and the game marks the perfect impact (meter +0x20 = 90), as a dead-centre manual hit does. Set only
+// while a human golfer is up (golfer +0x184 is the computer-player flag: its presses are generated) and only
+// in a match (the module's memory holds the front end outside one); the bit is cleared again otherwise.
+// Infinite power shots (cheat): each golfer's struct (0x804ECE70, 0x5204 apart) holds the power shots left at
+// +0x5200 (6 at the start of a round; the swing at 0x8041338C takes one per power shot). A drop by one is
+// put back. Verified in play: a power shot took 0x804F2070 from 6 to 5; with Auto, the impact offset stayed 0.
+static void cheats() {
+  const settings::Settings& st = settings::get();
+  const bool match = widescreen::inMatch();
+  constexpr uint32_t kDebugFlags41 = 0x8023F9FC, kBit41 = 1u << 9, kMeterGolfer = 0x80523CD8;
+  static bool s_flagSet = false;
+  bool perfect = false;
+  if (st.perfectImpact && match) {
+    const uint32_t golfer = guest::rd32(kMeterGolfer);
+    perfect = golfer >= 0x80000000 && golfer < 0x81800000 - 0x200 && guest::rd8(golfer + 0x184) == 0;
+  }
+  if (perfect != s_flagSet) {
+    const uint16_t v = guest::rd16(kDebugFlags41);
+    guest::wr16(kDebugFlags41, perfect ? (uint16_t)(v | kBit41) : (uint16_t)(v & ~kBit41));
+    s_flagSet = perfect;
+  } else if (perfect && !(guest::rd16(kDebugFlags41) & kBit41)) {
+    guest::wr16(kDebugFlags41, guest::rd16(kDebugFlags41) | kBit41);
+  }
+  static uint8_t s_power[4];
+  for (int n = 0; n < 4; n++) {
+    const uint32_t a = 0x804F2070 + n * 0x5204;
+    const uint8_t v = match ? guest::rd8(a) : 0;
+    if (st.infinitePowerShots && match && s_power[n] && v + 1 == s_power[n]) guest::wr8(a, s_power[n]);
+    else s_power[n] = v;
+  }
+}
+
 void retrace() {
   wideCamera();
+  cheats();
   if (!settings::get().unlockAll) return;
   guest::wr16(0x8022A3CE, 0xFFFF);
   guest::wr16(0x8022A3CC, 0xFFFF);

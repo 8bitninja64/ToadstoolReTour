@@ -689,6 +689,14 @@ bool drawGame(settings::Settings& st) {
   ImGui::TextWrapped("Opens everything you would otherwise earn in Tournaments and Character Matches. "
                      "The game saves it to your memory card at its next autosave, so switching this off "
                      "later does not lock things again.");
+  subHeader("Cheats");
+  changed |= ImGui::Checkbox("Perfect impact on Auto shots", &st.perfectImpact);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("With Auto, the impact cursor no longer wobbles: every shot gets the dead-centre impact.\n"
+                      "You still set the power. Only for human players; applies immediately.");
+  changed |= ImGui::Checkbox("Infinite power shots", &st.infinitePowerShots);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Power shots are never used up (every golfer). Applies immediately.");
   subHeader("Discord");
   changed |= ImGui::Checkbox("Show what you are playing in Discord", &st.discordPresence);
   if (ImGui::IsItemHovered())

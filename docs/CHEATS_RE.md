@@ -1,0 +1,54 @@
+# Cheats: research notes (2026-12-04)
+
+How the cheats in F1 > Game > Cheats were found, what was verified, and leads for more. Addresses are GFTE01
+(USA). The gameplay module (C/L/V) is loaded at 0x80400000 in a match; its .bss addresses below are only valid
+while `widescreen::inMatch()` (the front-end module uses the same range outside a match).
+
+## Tools (trainer-style search)
+
+- `MGTT_MEMDUMP=first-last/step`: MEM1 snapshots (24 MB each, memdump_<frame>.bin in the run dir) at game
+  frames (same clock as MGTT_SHOT and MGTT_INPUT_CLOCK=reads). Diff snapshots across a swing; delete them after.
+- `MGTT_WATCH=addr,...`: log words when they change (per retrace). `MGTT_WATCHW=addr,...`: same with the guest
+  call stack and recent functions (finds the code that writes a value; slow).
+- `MGTT_POKE=addr=value[/8|/16],...`: constant writes (test a cheat before coding it).
+- Disassembly of overlay code: copy a snapshot to build/mem_trap.bin, then `python -I build/ovl_re/d.py ram ADDR N`.
+- Scripted swing on hole 1 (Lakitu Cup, stroke play, warm cache build/runs/pw2): MGTT_INPUT
+  `900:START,1000:START,1100:A,1180:A,1450:A,1650:A,1800:A,2000:A,2200:A,2400:A` then `2440:A` starts the swing
+  and `2480:A` sets the power (Auto hits at once). `2440:B` first switches to a power shot.
+
+## Shot meter (gameplay .bss 0x80523CA4)
+
+| Offset | Meaning (observed) |
+|---|---|
+| +0x00 | after the power press: frames until the cursor is back at the start (negative, counts up to 0) |
+| +0x08 | impact offset. Manual: follows the cursor; Auto: random about -2..2 each frame (0x8046E4FC) |
+| +0x14 | frames since the swing started (power phase) |
+| +0x18 | the 100% power mark (60 on hole 1, driver) |
+| +0x1C / +0x20 | 90 when the power / impact was exact (timers counted down by 3) |
+| +0x34 | current golfer's struct (0x804ECB84 for player 1 on hole 1) |
+
+Golfer struct: +0x184 computer-player flag (presses generated from +0x1AC..), +0x1C4 swing state (0..13,
+jump table in 0x80412F6C), +0x234 Auto (A at the power press), +0x250 meter half length, +0x25C player record
+(0x804ECE70 + n*0x5204). Player record +0x5200: power shots left (6 per round).
+
+## Debug switches (0x80018B78)
+
+`0x80018B78(id)` returns bit (id & 15) of halfword (id >> 4) of the table at 0x8023F9F8 (all zero in a normal
+game). Switch 41 zeroes the Auto impact offset (the perfect impact cheat sets bit 9 of 0x8023F9FC). Other ids
+called with a constant (call sites from a match snapshot; untested): 1, 15-25, 35, 37-40, 42, 46-49, 51, 53, 54,
+57-60, 62, 63, 65-67, 74, 78, 79, 105-110, 112-114, 129, 130, 161, 162, 164-166, 168, 169, 172, 173, 254, 255.
+Some are read in the swing code (50 and 106 set the meter speed value at golfer +0x23C, 51 in 0x80424608). Each is
+a lead for another cheat: set it with MGTT_POKE (halfword 0x8023F9F8 + (id >> 4) * 2, bit id & 15) and watch.
+
+## Dolphin GFTE01.ini codes, checked here
+
+| Code | Address | Result |
+|---|---|---|
+| Unlock all tours / players | 0x8022A3CE / 0x8022A3CC | used by unlock_all (verified earlier) |
+| Infinite power shots | 0x804F2070 (+0x5204 per player) | verified: a power shot took it 6 -> 5; the cheat puts it back |
+| Always 1st stroke / give up | 0x806CB4FC (+0x1C8 per player), top byte = strokes | stroke counter confirmed; not added (score cheat) |
+| Ball terrain always fairway | 0x806CB422 | lie values change (1, 4) per shot; not added (water/OB codes unknown) |
+| No wind | 0x804E6854 | stays 0 on holes 1 and 2 (no wind there): unverified, not added |
+| Infinite mulligans | 0x804F2071 | 0 in stroke play; unverified |
+| 999 coins P1 | 0x806CB342 | not tested |
+| Press Z before landing to go in hole | code patch at 0x80418834 | needs a hook in recompiled overlay code; not done |

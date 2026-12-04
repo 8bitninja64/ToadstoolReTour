@@ -12,7 +12,7 @@ See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md
 ## Playing
 - **F1** (or Esc, Z+Start on a GameCube pad, Back/View on a PC pad): settings menu, pauses the game.
   Display (widescreen and field of view, ultrawide menu limit, resolution and supersampling, anti-aliasing, anisotropic filtering and mip bias,
-  sharpening, colour and colour-blind filters, texture packs, experimental frame interpolation for 120/240 Hz displays), Game (skip intro, fast-forward, unlock everything,
+  sharpening, colour and colour-blind filters, texture packs, experimental frame interpolation for 120/240 Hz displays), Game (skip intro, fast-forward, unlock everything, cheats: perfect impact on Auto shots and infinite power shots,
   Discord status), Audio, Controls (keyboard rebinding, gamepad remapping, button prompts), Disc, Update.
   The menu's button hints follow the controller you used last (Xbox, PlayStation, Nintendo, GameCube or keyboard).
 - **Discord** (off by default): F1 > Game > Discord shows "In the menus" / "On the course" in your Discord status. It

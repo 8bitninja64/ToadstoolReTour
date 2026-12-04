@@ -205,6 +205,10 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   (it ignores Start for ~3 s; off under MGTT_INPUT, MGTT_SKIP_INTRO=0/1 overrides); unlock_all writes
   0x8022A3CE/0x8022A3CC each retrace. Fast-forward = hw::g_fastForward (guest time warp). Fast boot
   (startFastBoot) does NOT shorten the intro: logos/movie are real-time paced.
+- Cheats (game_options.cpp cheats(), docs/CHEATS_RE.md): perfect_impact sets game debug switch 41 (bit 9 of
+  0x8023F9FC; 0x80018B78 reads the switch table 0x8023F9F8) while a human golfer is up (meter 0x80523CA4 +0x34 =
+  golfer, golfer +0x184 = CPU flag); infinite_power_shots puts back a one-step drop of 0x804F2070 + n*0x5204.
+  Trainer-style search: MGTT_MEMDUMP=first-last/step (MEM1 snapshots at game frames), MGTT_WATCH / MGTT_WATCHW.
 - Test unlocks: MGTT_POKE=8022A3CE=FFFF/16,8022A3CC=FFFF/16 (all tours/modes and characters). Isolated runs: set
   APPDATA (Windows) to a scratch folder with a copy of Card A/settings/caches, and run from a scratch working dir.
 - Test inputs: MGTT_INPUT="900:START,1000:START,1100:A,1180:A,..." reaches a round on hole 1 (~36 s);

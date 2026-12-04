@@ -13,6 +13,7 @@
 #include "guest_sched.h"
 #include "game_options.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -220,6 +221,31 @@ static void viRetraceThread() {
             uint32_t v = guest::rd32(a + 4 * w);
             if (v != last[k]) LOG_INFO("watch %08X: %08X -> %08X at retrace %u", a + 4 * w, last[k], v, retrace);
             last[k] = v;
+          }
+        }
+      }
+      // MGTT_MEMDUMP=first-last/step: write MEM1 (24 MB) to memdump_<frame>.bin in the working dir at those
+      // game frames (g_framesBuilt, as MGTT_SHOT) (trainer-style searches: diff dumps taken across a shot to find the game's state).
+      static const char* memdump = getenv("MGTT_MEMDUMP");
+      if (memdump) {
+        static uint32_t f0 = 0, f1 = 0, step = 1;
+        static bool parsed = false;
+        if (!parsed) {
+          parsed = true;
+          char* end = nullptr;
+          f0 = (uint32_t)strtoul(memdump, &end, 10);
+          f1 = *end == '-' ? (uint32_t)strtoul(end + 1, &end, 10) : f0;
+          step = *end == '/' ? std::max<uint32_t>(1, (uint32_t)strtoul(end + 1, nullptr, 10)) : 1;
+        }
+        static uint32_t lastFrame = 0;
+        const uint32_t frame = (uint32_t)g_framesBuilt.load();  // the MGTT_SHOT / scripted-input frame count
+        if (frame != lastFrame && frame >= f0 && frame <= f1 && (frame - f0) % step == 0) {
+          lastFrame = frame;
+          char name[64];
+          snprintf(name, sizeof(name), "memdump_%u.bin", frame);
+          if (FILE* f = fopen(name, "wb")) {
+            fwrite(guest::ptr(0x80000000), 1, 0x01800000, f);
+            fclose(f);
           }
         }
       }
