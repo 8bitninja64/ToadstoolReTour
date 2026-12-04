@@ -314,6 +314,19 @@ static void updateResampler(const AuroraWindowSize& ws) {
   }
   static const char* postAt = getenv("MGTT_POST_AT");  // test hook: the plain bilinear copy until then
   if (postAt && std::chrono::steady_clock::now() - g_appStart < std::chrono::seconds(atoi(postAt))) want = SAMPLER_BILINEAR;
+  // Foliage AA (Aurora patch 0014): alpha-tested draws cover MSAA samples by alpha instead of a hard cut.
+  // Only with MSAA at start (msaa is a next-start setting), so msaa = 1 keeps the original pipelines.
+  static const uint32_t startMsaa = st.msaa;
+  static const char* foliageEnv = getenv("MGTT_FOLIAGE_AA");
+  static const char* foliageAt = getenv("MGTT_FOLIAGE_AA_AT");  // test hook: off until then, on after (A/B)
+  bool foliage = startMsaa > 1 && (foliageEnv ? *foliageEnv == '1' : st.foliageAa);
+  if (foliageAt) foliage = startMsaa > 1 && std::chrono::steady_clock::now() - g_appStart >= std::chrono::seconds(atoi(foliageAt));
+  static int lastFoliage = -1;
+  if ((int)foliage != lastFoliage) {
+    lastFoliage = (int)foliage;
+    aurora_set_alpha_coverage(foliage);
+    LOG_INFO("foliage anti-aliasing (alpha to coverage): %s", foliage ? "on" : "off");
+  }
   static int last = -1;
   if ((int)want != last) {
     last = (int)want;

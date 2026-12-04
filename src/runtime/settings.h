@@ -41,6 +41,7 @@ struct Settings {
   uint32_t frameInterp = 0;     // experimental: 0 off, 1 auto (display refresh), 2..4 presents per game frame
   bool interpObjects = true;    // frame interpolation also moves objects along their own path (off: camera only)
   uint32_t msaa = 4;            // 1, 2, 4, 8
+  bool foliageAa = true;        // alpha-tested edges (tree leaves) smoothed through MSAA samples (needs msaa > 1)
   uint32_t anisotropy = 16;     // 1..16 (Aurora's level for textures that ask for anisotropic filtering)
   bool forceAnisotropy = true;  // apply it to every mipmapped texture, not only those the game marks (live)
   float lodBias = 0.0f;         // -1.5..1.0, added to the mip LOD of mipmapped textures (negative = sharper; live)

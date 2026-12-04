@@ -173,6 +173,13 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   at every stroke and ~151 ms at cuts: the port is ~2x faster there. Tried without a measurable gain:
   __restrict Ctx in generated code, /Ob2 for the module. Kept: lswi/stswi as word accesses, quantized psq_l fast
   paths (pairs and singles), z-freeze planes only near frozen draws (~1 ms/frame in matches).
+- Foliage AA (foliage_aa, default on, needs msaa > 1; F1 > Display "Smooth foliage edges"; Aurora patch 0014):
+  alpha-tested draws whose compare is one GREATER/GEQUAL test write an MSAA sample mask from how far alpha is past
+  the threshold in pixels (fwidth) instead of a hard discard; colour/alpha unchanged (EFB copies, dest alpha), lines
+  and points excluded, offscreen 1x passes keep the discard. ShaderConfig.alphaCoverage (u32 after numIndStages)
+  changed the GX config blob 2772 -> 2776 bytes: merge_pipeline_cache.py migrates old rows (zero at 2728) and adds
+  the alphaCoverage=1 variant of every qualifying row (AlphaCompare at 2640). MGTT_FOLIAGE_AA=0/1,
+  MGTT_FOLIAGE_AA_AT=<s> (off until s: A/B in one run). 4K pacing on = off; compiles on D3D11 and Vulkan.
 - 4K: resolution_scale = 4.5 (3840x2160) + msaa 4 on the RTX 3070 laptop: ~18% GPU, same pacing as 1080p.
   frame_interpolation = 2 at 4K: ~119 presents/s (MGTT_SHOT_SUB=1 captures the interpolated sub-frames).
 - Frame queues (game_options.cpp FrameQueueTop, hooks.txt 0x800203F0): with render stalls of seconds the

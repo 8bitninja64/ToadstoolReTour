@@ -89,6 +89,7 @@ static void applySetting(const std::string& key, const std::string& v) {
   else if (key == "frame_interpolation") s.frameInterp = v == "auto" ? 1u : (uint32_t)atoi(v.c_str());
   else if (key == "interp_objects") s.interpObjects = parseBool(v);
   else if (key == "msaa") s.msaa = (uint32_t)atoi(v.c_str());
+  else if (key == "foliage_aa") s.foliageAa = parseBool(v);
   else if (key == "anisotropy") s.anisotropy = (uint32_t)atoi(v.c_str());
   else if (key == "force_anisotropy") s.forceAnisotropy = parseBool(v);
   else if (key == "lod_bias") s.lodBias = (float)atof(v.c_str());
@@ -226,6 +227,7 @@ void save() {
       << "   # experimental: off | auto (match the display: 120 Hz -> 2, 240 Hz -> 4) | 2 | 3 | 4 presents per game frame (3D shown up to a frame later)\n"
       << "interp_objects = " << (s.interpObjects ? "on" : "off") << "   # frame interpolation also moves objects along their own path (off: camera only)\n"
       << "msaa = " << s.msaa << "   # 1 2 4 8\n"
+      << "foliage_aa = " << (s.foliageAa ? "on" : "off") << "   # smooth the cut-out edges of leaves (uses MSAA; off = the original hard edges)\n"
       << "anisotropy = " << s.anisotropy << "   # 1..16 (anisotropic filtering level; next start)\n"
       << "force_anisotropy = " << (s.forceAnisotropy ? "on" : "off") << "   # on: every mipmapped texture (sharper distant ground); off: only where the game asks\n"
       << "lod_bias = " << s.lodBias << "   # -1.5..1.0 mip bias for mipmapped textures (negative = sharper, may shimmer; 0 = original)\n"

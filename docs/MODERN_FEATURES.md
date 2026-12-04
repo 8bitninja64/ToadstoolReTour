@@ -110,7 +110,7 @@ Rules for every feature (from the recomp-master graphics module and the project'
 ## Next evaluation
 
 See docs/GRAPHICS_ENHANCEMENTS.md (2026-12-04): ranked list of remaining image-quality techniques; next is
-foliage anti-aliasing (alpha-tested leaf cards still alias at 4K + MSAA).
+foliage anti-aliasing (done 2026-12-04: foliage_aa, Aurora patch 0014).
 
 ## Sources
 

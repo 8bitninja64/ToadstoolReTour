@@ -1,0 +1,179 @@
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -170,6 +170,8 @@
+ 
+ SDL_Window* aurora_get_window();
+ AuroraWindowSize aurora_get_window_size();
++/** Alpha to coverage for alpha-tested draws on multisampled targets (smooth foliage edges); new pipelines only. */
++void aurora_set_alpha_coverage(bool enabled);
+ 
+ AuroraBackend aurora_get_backend();
+ const AuroraBackend* aurora_get_available_backends(size_t* count);
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -492,6 +492,11 @@
+   return aurora::window::get_sdl_window() != nullptr ? aurora::window::get_window_size() : AuroraWindowSize{};
+ }
+ AuroraBackend aurora_get_backend() { return aurora::g_config.desiredBackend; }
++void aurora_set_alpha_coverage(bool enabled) {
++#ifdef AURORA_ENABLE_GX
++  aurora::gx::g_alphaCoverage = enabled;
++#endif
++}
+ const AuroraBackend* aurora_get_available_backends(size_t* count) {
+   if (count != nullptr) {
+     *count = aurora::PreferredBackendOrder.size();
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -375,6 +375,36 @@
+   return g_device.CreateRenderPipeline(&descriptor);
+ }
+ 
++bool g_alphaCoverage = false;
++
++float alpha_coverage_threshold(const AlphaCompare& ac) noexcept {
++  // The shader passes when round(clamp(a) * 255) compares true against ref.
++  const auto single = [](GXCompare comp, u32 ref) -> float {
++    float t = -1.f;
++    if (comp == GX_GREATER) {
++      t = (static_cast<float>(ref) + 0.5f) / 255.f;
++    } else if (comp == GX_GEQUAL) {
++      t = (static_cast<float>(ref) - 0.5f) / 255.f;
++    }
++    return t > 0.f && t < 1.f ? t : -1.f;
++  };
++  GXCompare identity;
++  if (ac.op == GX_AOP_AND) {
++    identity = GX_ALWAYS;
++  } else if (ac.op == GX_AOP_OR) {
++    identity = GX_NEVER;
++  } else {
++    return -1.f;
++  }
++  if (ac.comp1 == identity) {
++    return single(ac.comp0, ac.ref0);
++  }
++  if (ac.comp0 == identity) {
++    return single(ac.comp1, ac.ref1);
++  }
++  return -1.f;
++}
++
+ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXVtxFmt fmt) noexcept {
+   ZoneScoped;
+ 
+@@ -492,6 +522,8 @@
+       .alphaUpdate = alphaUpdate,
+       .colorUpdate = g_gxState.colorUpdate,
+   };
++  config.shaderConfig.alphaCoverage = g_alphaCoverage && config.shaderConfig.lineMode == 0 &&
++                                      alpha_coverage_threshold(config.shaderConfig.alphaCompare) >= 0.f;
+ }
+ 
+ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept {
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -513,6 +513,7 @@
+   AlphaCompare alphaCompare;
+   std::array<IndStage, MaxIndStages> indStages{};
+   u32 numIndStages = 0;
++  u32 alphaCoverage = 0; // alpha compare as an MSAA sample mask (aurora_set_alpha_coverage)
+ 
+   bool operator==(const ShaderConfig& rhs) const { return memcmp(this, &rhs, sizeof(*this)) == 0; }
+ };
+@@ -521,6 +522,11 @@
+ struct PipelineConfig;
+ struct PipelineOptions;
+ 
++// Alpha to coverage for alpha-tested draws (foliage) on multisampled targets.
++extern bool g_alphaCoverage;
++// Alpha (0..1) at which a single GREATER/GEQUAL alpha compare starts passing, or -1 if the compare is not one.
++float alpha_coverage_threshold(const AlphaCompare& ac) noexcept;
++
+ struct GXBindGroups {
+   gfx::BindGroupRef textureBindGroup;
+ };
+@@ -550,7 +556,7 @@
+ wgpu::RenderPipeline build_pipeline(const PipelineConfig& config, const gfx::RenderTargetLayout& layout,
+                                     const PipelineOptions& options, ArrayRef<wgpu::VertexBufferLayout> vtxBuffers,
+                                     wgpu::ShaderModule shader, const char* label) noexcept;
+-std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlphaMode,
++std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlphaMode, uint32_t sampleCount,
+                                 uint32_t normalAttachment = UINT32_MAX) noexcept;
+ wgpu::ShaderModule build_shader(const ShaderConfig& config, const gfx::RenderTargetLayout& layout,
+                                 DstAlphaMode dstAlphaMode) noexcept;
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -855,7 +855,7 @@
+ absl::flat_hash_set<gfx::ShaderRef> s_seenShaders;
+ } // namespace
+ 
+-std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlphaMode,
++std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlphaMode, uint32_t sampleCount,
+                                 uint32_t normalAttachment) noexcept {
+   ZoneScoped;
+   const auto hash = xxh3_hash(dstAlphaMode, xxh3_hash(normalAttachment, xxh3_hash(config)));
+@@ -1595,7 +1595,21 @@
+   } else if (!prevAlphaNormalized) {
+     fragmentFn += "\n    prev.a = tev_overflow_f32(prev.a);";
+   }
+-  if (config.alphaCompare) {
++  // Alpha to coverage: a GREATER/GEQUAL alpha test on a multisampled target covers samples in proportion to how
++  // far alpha is past the threshold, measured in pixels of alpha change (fwidth), so only the one-pixel edge band
++  // of a cut-out is partial and interiors stay fully covered. The colour (and its alpha) is unchanged.
++  const bool alphaCoverage = config.alphaCoverage && sampleCount > 1 && sampleCount <= 32 &&
++                             dstAlphaMode != DstAlphaMode::DualSource;
++  if (alphaCoverage) {
++    fragmentFn += fmt::format(
++        "\n    // Alpha compare (alpha to coverage)"
++        "\n    let a2cA = clamp(prev.a, 0.0, 1.0);"
++        "\n    let a2cW = max(fwidth(a2cA), 1.0 / 1024.0);"
++        "\n    let a2cN = u32(round(clamp((a2cA - {:.9f}) / a2cW + 0.5, 0.0, 1.0) * {}.0));"
++        "\n    if (a2cN == 0u) {{ discard; }}"
++        "\n    let a2cMask = select((1u << a2cN) - 1u, 0xFFFFFFFFu, a2cN >= 32u);",
++        alpha_coverage_threshold(config.alphaCompare), sampleCount);
++  } else if (config.alphaCompare) {
+     const auto comp0 = alpha_compare(config.alphaCompare.comp0, config.alphaCompare.ref0);
+     const auto comp1 = alpha_compare(config.alphaCompare.comp1, config.alphaCompare.ref1);
+     AlphaCompareExpr pass;
+@@ -1665,6 +1679,20 @@
+     fragmentOutputType = "FragmentOutput"sv;
+     fragmentReturn = "\n    return FragmentOutput(vec4f(prev.rgb, 1.0), prev);";
+   }
++  if (alphaCoverage) {
++    if (fragmentOutput.empty()) {
++      fragmentOutput =
++          "\nstruct FragmentOutput {\n"
++          "    @location(0) color: vec4f,\n"
++          "    @builtin(sample_mask) mask: u32,\n"
++          "};\n";
++      fragmentOutputType = "FragmentOutput"sv;
++      fragmentReturn = "\n    return FragmentOutput(prev, a2cMask);";
++    } else {
++      fragmentOutput.insert(fragmentOutput.rfind("};"), "    @builtin(sample_mask) mask: u32,\n");
++      fragmentReturn.insert(fragmentReturn.rfind("\n    return out;"), "\n    out.mask = a2cMask;");
++    }
++  }
+ 
+   auto shaderSource =
+       fmt::format(R"""(
+@@ -2040,6 +2068,10 @@
+   if (dstAlphaMode == DstAlphaMode::DualSource) {
+     shaderSource.insert(0, "enable dual_source_blending;\n");
+   }
++  if (alphaCoverage) {
++    // fwidth after the TEV code: textures were already sampled there, so this only silences the analysis.
++    shaderSource.insert(0, "diagnostic(off, derivative_uniformity);\n");
++  }
+   if (EnableDebugPrints) {
+     Log.info("Generated shader (hash {:x}): {}", hash, shaderSource);
+   }
+@@ -2056,7 +2088,7 @@
+       normalAttachment = i;
+     }
+   }
+-  const auto shaderSource = build_shader_source(config, dstAlphaMode, normalAttachment);
++  const auto shaderSource = build_shader_source(config, dstAlphaMode, layout.sampleCount, normalAttachment);
+   const auto hash = xxh3_hash(dstAlphaMode, xxh3_hash(normalAttachment, xxh3_hash(config)));
+   wgpu::ShaderSourceWGSL wgslDescriptor{};
+   wgslDescriptor.code = shaderSource.c_str();

@@ -26,7 +26,7 @@ art changes, render-only (no gameplay, physics or timing change), code in the ru
 
 | # | Technique | Fit for this game | Effort / risk | Decision |
 |---|---|---|---|---|
-| 1 | **Foliage anti-aliasing (alpha to coverage)** for alpha-tested draws when MSAA > 1 | Highest visible gain: trees on every hole | Medium: Aurora patch in the shader generator + pipeline key; low risk | **Do next** |
+| 1 | **Foliage anti-aliasing (alpha to coverage)** for alpha-tested draws when MSAA > 1 | Highest visible gain: trees on every hole | Medium: Aurora patch in the shader generator + pipeline key; low risk | **Done** (2026-12-04, patch 0014, see below) |
 | 2 | **Community 4x UI texture pack** (NickPancakes, Dolphin format) | Sharper HUD/menu 2D at 4K | Low: the Dolphin-format loader exists; verify hashes match, document install (user supplies the pack, never shipped) | **Do (test + docs)** |
 | 3 | SMAA 1x as a post AA option (beside FXAA) | Helps msaa = 1 setups (Steam Deck, iGPUs) | Low-medium: WGSL pass in patch 0008's post chain | Later |
 | 4 | Soft shadow filter (blur/PCF when sampling the shadow copy) | Shadows are crisp but hard-edged | Medium; needs the shadow draws identified (bridge already knows the offscreen passes) | Later, default off |
@@ -38,7 +38,15 @@ art changes, render-only (no gameplay, physics or timing change), code in the ru
 | 10 | Tessellation, extra bones, skinning changes | Characters are already smooth GameCube-era models | High, changes silhouettes | Rejected |
 | 11 | Temporal upscalers / frame generation (DLSS/FSR 3/XeSS) | No motion vectors; GPU headroom is large | High, vendor SDK licences | Rejected |
 
-## Plan for #1 (foliage AA)
+## #1 foliage AA: result (2026-12-04)
+
+Implemented as planned (Aurora patch 0014 + foliage_aa, default on). Evidence: one 4K + 4x MSAA run switching it on
+at 94 s (MGTT_FOLIAGE_AA_AT): leaf edges against the sky lose the stair steps and bright speckles; HUD text pixels
+identical. 4K pacing with the same warm cache: off 9 late seconds / on 7 (76-77 match s, worst gap 167 ms both),
+game CPU unchanged. Vulkan backend compiled all 2444 boot shaders including the variants; msaa = 1 keeps the
+original pipelines. Shader seed migrated and extended to 1222 pipelines (276 foliage variants).
+
+## Plan for #1 (foliage AA, as written before the work)
 
 - Where: Aurora shader generator (lib/gx/shader.cpp alpha compare) + pipeline config key + gx.cpp pipeline creation,
   as patch 0014. Option `foliage_aa` (default on when msaa > 1? decide after A/B), MGTT env override for A/B.

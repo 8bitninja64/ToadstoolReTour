@@ -523,6 +523,10 @@ bool drawDisplay(settings::Settings& st) {
     changed = true;
   }
   nextStartNote();
+  changed |= ImGui::Checkbox("Smooth foliage edges", &st.foliageAa);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Tree leaves and other cut-out textures get anti-aliased edges through MSAA\n"
+                      "(needs anti-aliasing on). Off = the original hard edges. Applies immediately.");
   int aniso = (int)st.anisotropy;
   if (ImGui::SliderInt("Anisotropic filtering", &aniso, 1, 16)) {
     st.anisotropy = (uint32_t)aniso;
