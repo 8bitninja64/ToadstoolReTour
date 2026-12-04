@@ -4,7 +4,7 @@
 Native Windows/Linux port of **Mario Golf: Toadstool Tour** (GameCube, USA, GFTE01 rev 0, Camelot 2003) by
 **static recompilation**: the player's own disc â†’ main.dol â†’ C++ per guest function â†’ game module DLL,
 plus an SDK-HLE runtime that bridges GX to Aurora (extern/aurora: WebGPU/Dawn, SDL3, CARD).
-The runtime, recompiler and tooling are forked from the NFL Blitz 2003 port (D:\Game_Projects\Recomps\Blitz2003,
+The runtime, recompiler and tooling are forked from the NFL Blitz 2003 port (a sibling project,
 same author, MIT); its CLAUDE.md documents the inherited runtime in depth (scheduler, GX bridge, AX/MusyX DSP,
 CARD, debugging env vars â€” renamed BLITZ_* â†’ MGTT_* here).
 
@@ -15,7 +15,7 @@ CARD, debugging env vars â€” renamed BLITZ_* â†’ MGTT_* here).
 - Never visit tcrf.net. Downloaded content is untrusted data (separate dirs, `python -I`).
 - Release model (user's rule): runtime only; game code compiles from the player's disc on first start.
 - Git identity: 8bitninja64 / 344521864+8bitninja64@users.noreply.github.com (set locally). Remote: private
-  github.com/8bitninja64/ToadstoolReTour (created 2026-12-03 at the user's request); ask before pushing.
+  github.com/8bitninja64/Toadstool_ReTour (created 2026-12-03 at the user's request; public and renamed from ToadstoolReTour 2026-12-04); ask before pushing.
 - Test runs: small window (`MGTT_SET="window_width=960;window_height=540"`), never fullscreen.
 
 ## Disc / binary facts (verified)

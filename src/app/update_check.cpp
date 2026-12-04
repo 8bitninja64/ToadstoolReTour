@@ -348,7 +348,7 @@ const char* version() { return MGTT_VERSION; }
 const char* repository() {
   static const std::string repo = [] {
     const char* r = getenv("MGTT_UPDATE_REPO");
-    return std::string(r && *r ? r : "8bitninja64/ToadstoolReTour");
+    return std::string(r && *r ? r : "8bitninja64/Toadstool_ReTour");
   }();
   return repo.c_str();
 }
