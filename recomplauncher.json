@@ -1,0 +1,20 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Mario Golf: Toadstool Tour",
+  "repo": "8bitninja64/Toadstool_ReTour",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your copy of Mario Golf: Toadstool Tour for GameCube (USA, GFTE01): its disc image (.iso, .rvz, .gcm, .wia, .ciso, .gcz).",
+      "help": "The first start turns the game's code into PC code (a few minutes, once). Everything it needs comes with the game; nothing of the game is downloaded.",
+      "formats": [{ "type": "file", "extensions": ["iso", "rvz", "gcm", "wia", "ciso", "gcz", "nfs"] }]
+    }
+  ],
+  "start": { "program": ["ToadstoolReTour.exe", "ToadstoolReTour"], "args": ["--disc", "{input:game}"] },
+  "system": {
+    "windows": { "version": "10" },
+    "linux": { "glibc": "2.35" }
+  }
+}

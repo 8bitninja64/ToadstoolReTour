@@ -14,6 +14,13 @@ CARD, debugging env vars â€” renamed BLITZ_* â†’ MGTT_* here).
 - Avoid GPL code (Dolphin, DolRecomp, GekkoAOT, gc-recomp, GXRuntime...): ideas only. Aurora is MIT.
 - Never visit tcrf.net. Downloaded content is untrusted data (separate dirs, `python -I`).
 - Release model (user's rule): runtime only; game code compiles from the player's disc on first start.
+- Windows releases are standalone like TenchuZ's: tools/package.ps1 runs tools/bundle_windows_tools.py (embeddable
+  Python 3.14.10 + Zig 0.17.1, pinned SHA-256; tools/bundled-tools.txt marks a standalone release). make_module.ps1
+  then unpacks zig.zip into the work folder, compiles with `zig c++ -target x86_64-windows-gnu` through
+  tools/compile_module.py, links the DLL, and deletes the compiler, objects and generated source. The module ABI is
+  plain C, and ThreadExit unwinds through the Zig frames fine (verified: a hole, leaderboard, next hole at 60 fps).
+  Without the bundle (dev tree) it is clang-cl + ninja as before. Clean first start with no dev tools on PATH: 203 s.
+  recomplauncher.json describes the game for RecompLauncher.
 - Git identity: 8bitninja64 / 344521864+8bitninja64@users.noreply.github.com (set locally). Remote: private
   github.com/8bitninja64/Toadstool_ReTour (created 2026-12-03 at the user's request; public and renamed from ToadstoolReTour 2026-12-04); ask before pushing.
 - Test runs: small window (`MGTT_SET="window_width=960;window_height=540"`), never fullscreen.

@@ -32,7 +32,7 @@ struct Settings {
   bool maxCoins = false;           // cheat: 999 coins collected (Coin Attack)
   uint32_t fastForward = 3;  // speed while the fast-forward key is held (Tab / gamepad right stick click): 2..8
   bool fastForwardToggle = false;  // the key toggles fast-forward instead of holding it
-  bool updateCheck = false;  // look for a newer release on GitHub at startup (off: no releases yet)
+  bool updateCheck = true;  // look for a newer release on GitHub at startup (one request; F1 > Update)
   // Display
   bool widescreen = true;      // Hor+ 3D at the window's aspect ratio
   Hud2D hud = Hud2D::Edges;     // in-match 2D (HUD, play select): 4:3 centered, stretched, or at the screen edges

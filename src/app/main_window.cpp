@@ -514,12 +514,17 @@ static bool buildModule(const std::string& dolPath, const std::string& outPath) 
               "next to ToadstoolReTour.exe.");
     return false;
   }
+  // A release carries its own Python and compiler (tools/bundled-tools.txt): nothing to install.
+  const bool standalone = std::filesystem::exists(root / "tools" / "bundled-tools.txt");
+  const std::wstring ask =
+      std::wstring(L"Before the first game, Toadstool ReTour compiles the game code from your disc. This is done once "
+                   L"and takes a few minutes; a window shows the progress.\n\n") +
+      (standalone ? L"Everything it needs comes with the game: nothing to install, no internet needed.\n\n"
+                  : L"Requirements (development build): Python 3 and Visual Studio 2022 or newer (or its Build Tools) "
+                    L"with the C++ and Clang components.\n\n") +
+      L"Compile now?";
   if (!getenv("MGTT_AUTO_BUILD") &&
-      MessageBoxW(nullptr,
-                  L"Toadstool ReTour needs to compile the game code from your disc. This is done once and takes "
-                  L"about five to ten minutes.\n\nRequirements: Python 3 and Visual Studio 2022 or newer (or its Build Tools) with the "
-                  L"C++, Clang and CMake components.\n\nCompile now?",
-                  L"Toadstool ReTour - first start", MB_YESNO | MB_ICONINFORMATION) != IDYES)
+      MessageBoxW(nullptr, ask.c_str(), L"Toadstool ReTour - first start", MB_YESNO | MB_ICONINFORMATION) != IDYES)
     return false;
   std::filesystem::path work = std::filesystem::u8path(dolPath).parent_path();
   std::wstring cmd = L"powershell -NoProfile -ExecutionPolicy Bypass -Command \"& '" + script.wstring() +
@@ -552,7 +557,8 @@ static bool buildModule(const std::string& dolPath, const std::string& outPath) 
   GetExitCodeProcess(pi.hProcess, &code);
   CloseHandle(pi.hThread);
   CloseHandle(pi.hProcess);
-  if (code != 0) showError("Compiling the game code failed (see the console output).");
+  if (code != 0)
+    showError("Compiling the game code failed: the console window shows why (copy its last lines into a report).");
   return code == 0;
 }
 #else

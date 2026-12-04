@@ -9,6 +9,39 @@ run natively (Windows; Linux reaches gameplay too). Gameplay runs at full speed 
 mid-range laptop; not yet tested on slower machines.
 See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md).
 
+## Installing on Windows
+1. Download `ToadstoolReTour-windows-x64.zip` from the [Releases](../../releases) page and unzip it anywhere you
+   can write to (not Program Files).
+2. Open **ToadstoolReTour.exe** and choose your Mario Golf: Toadstool Tour (USA) disc image (`.iso`, `.rvz`,
+   `.gcm`, `.wia`, `.ciso` or `.gcz`).
+3. Confirm the one-time preparation: the game code is compiled from your disc (a few minutes; a console window
+   shows the progress), then the game starts. Later starts go straight to the game.
+
+**Nothing else to install:** no Python, Visual Studio or Windows SDK. The release carries its own compiler and
+Python (in `tools`, checked against their published SHA-256), works offline and needs no administrator rights.
+Keep the `tools` folder: an update that changes the game code compiles it again. The disc image is read in place
+and remembered. The compiled game code (`mgtt_game.dll`), saves and settings live in `%APPDATA%\Toadstool ReTour`;
+never share the `mgtt_game.dll` built from your disc. Windows 10/11 64-bit.
+
+## Installing on Linux and Steam Deck
+1. Download `ToadstoolReTour-linux-x64.tar.xz` from the [Releases](../../releases) page and unpack it anywhere
+   you can write to.
+2. Run `ToadstoolReTour` and pick your disc image (a file chooser through `zenity` or `kdialog`, or pass it:
+   `./ToadstoolReTour --disc "path/to/disc.iso"`).
+3. A window asks to compile the game code from your disc and shows the progress. Everything it needs comes
+   with the game (its own compiler), apart from `python3`, which SteamOS and desktop distributions include.
+
+Needs x86-64 Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora, Arch, SteamOS) and Vulkan. On a
+Steam Deck in Game Mode, add `ToadstoolReTour` as a non-Steam game (no Proton). Data lives in
+`~/.local/share/Toadstool ReTour`.
+
+**Updates:** the game looks for a new release when it starts (one request to GitHub; turn it off in F1 > Update).
+F1 > Update downloads it, checks its SHA-256 against GitHub's, installs it in place and restarts; settings, saves
+and the compiled game code stay. Unzipping a newer release over the old one works too.
+
+[RecompLauncher](https://recomplauncher.com) can install and start the game from this repository
+(`recomplauncher.json`).
+
 ## Playing
 - **F1** (or Esc, Z+Start on a GameCube pad, Back/View on a PC pad): settings menu, pauses the game.
   Display (widescreen and field of view, ultrawide menu limit, resolution and supersampling, anti-aliasing, anisotropic filtering and mip bias,
