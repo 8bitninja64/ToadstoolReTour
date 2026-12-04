@@ -13,6 +13,9 @@ import os
 import re
 import sys
 
+# Dev only: functions whose outermost calls are timed (MGTT_RECOMP_TIMED=8041E76C,800080C8 at recompile time).
+TIMED = {int(a, 16) for a in os.environ.get('MGTT_RECOMP_TIMED', '').split(',') if a.strip()}
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dol import Dol
 from ppc import decode
@@ -178,6 +181,14 @@ class FuncGen:
             # r4..r6 = its arguments r3..r5 (volatile registers: callers cannot rely on them after a call).
             out.append(f'void {name}(guest::Ctx& c) {{ uint32_t a3_ = c.r[3], a4_ = c.r[4], a5_ = c.r[5]; '
                        f'inner_{name}(c); c.r[4] = a3_; c.r[5] = a4_; c.r[6] = a5_; HLE_{post}(c); }}  // post-hook')
+        if self.start in TIMED and not self.entries and not post:
+            # Dev timing (MGTT_RECOMP_TIMED=addr,... at recompile time): outermost calls of this function are timed
+            # on the host and printed by module_rt.cpp (guest::noteTimed) when they take over 1 ms.
+            head = f'void {name}(guest::Ctx& c) {{'
+            out[out.index(head)] = f'static void timed_{name}(guest::Ctx& c) {{'
+            out.append('namespace guest { uint64_t hostNs(); void noteTimed(uint32_t pc, uint64_t ns); }')
+            out.append(f'void {name}(guest::Ctx& c) {{ static thread_local int d_ = 0; if (d_++) {{ timed_{name}(c); d_--; return; }} '
+                       f'const uint64_t t_ = guest::hostNs(); timed_{name}(c); guest::noteTimed({self.A(self.start)}, guest::hostNs() - t_); d_--; }}')
         return out
 
     # ------------------------------------------------------------------
@@ -414,6 +425,15 @@ class FuncGen:
             return
         if op in ('lswi', 'stswi'):
             n = i.imm
+            if n % 4 == 0 and 0 < n <= 32:
+                # Whole words (struct copies, e.g. 24-byte bounding boxes in tree walks): one big-endian word
+                # access per register instead of four byte accesses.
+                if op == 'lswi':
+                    parts = ' '.join(f'c.r[{(rd + k) & 31}] = guest::rd32(ea_ + {4 * k}u);' for k in range(n // 4))
+                else:
+                    parts = ' '.join(f'guest::wr32(ea_ + {4 * k}u, c.r[{(rd + k) & 31}]);' for k in range(n // 4))
+                E(f'{{ uint32_t ea_ = {RA0(ra)}; {parts} }}')
+                return
             if op == 'lswi':
                 E(f'{{ uint32_t ea_ = {RA0(ra)}; int r_ = {rd}; for (int k_ = 0; k_ < {n}; k_++) {{ '
                   f'if ((k_ & 3) == 0) {{ if (k_) r_ = (r_ + 1) & 31; c.r[r_] = 0; }} '

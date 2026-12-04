@@ -163,6 +163,18 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   change it (game logic). Camera cuts (150-350 ms) and the single dropped frames in play are guest compute in
   CLV (804A6EE8 quantized vertex unpack via psq_l GQR5, 80437168/80436558/804379B4, PSMTX*); heap frees
   (MemFree pre-hook OverlayFree) no longer copy the code-region table.
+- Frame-rate work (2026-12-04): tools/dev/bench_match.ps1 -Name x [-Env] [-Set] [-Shots] (stroke play, scripted
+  input on the game's pad reads: MGTT_INPUT_CLOCK=reads) + tools/dev/pacing_summary.py (late seconds, gaps, game
+  CPU ms/frame from MGTT_PERF). Runs still differ a little (timing): compare medians, never one spike. Dev timing of
+  recompiled functions: MGTT_RECOMP_TIMED=8041E76C,804ABD70 at recompile time ([timed] lines). MGTT_PROFILE_LINES=gx
+  gives source lines. Remaining late frames in a match are the game's own compute: 804ABD70 (once per stroke,
+  19-28 ms; ~140 ms at camera cuts/hole changes; ray casts 8041E76C ~1 ms each, CLV 804379B4 tree walks). Dolphin
+  (scratchpad dolphin_menu.ps1, DOLPHIN_LOGTIME=1 -> Logs/render_times.txt) shows the GameCube dropping 83-117 ms
+  at every stroke and ~151 ms at cuts: the port is ~2x faster there. Tried without a measurable gain:
+  __restrict Ctx in generated code, /Ob2 for the module. Kept: lswi/stswi as word accesses, quantized psq_l fast
+  paths (pairs and singles), z-freeze planes only near frozen draws (~1 ms/frame in matches).
+- 4K: resolution_scale = 4.5 (3840x2160) + msaa 4 on the RTX 3070 laptop: ~18% GPU, same pacing as 1080p.
+  frame_interpolation = 2 at 4K: ~119 presents/s (MGTT_SHOT_SUB=1 captures the interpolated sub-frames).
 - Frame queues (game_options.cpp FrameQueueTop, hooks.txt 0x800203F0): with render stalls of seconds the
   post-retrace callback (0x8001FAEC) found its display queue (0x80240ED8) empty while the draw-done count
   (r13-0x7BB0) was ahead: OSPanic "queue_top: queue empty" (boot / first hole on cold caches). The hook runs

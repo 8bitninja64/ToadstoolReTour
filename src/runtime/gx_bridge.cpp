@@ -222,6 +222,7 @@ private:
   bool zfreezePlane(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs, uint32_t vat, float out[3]) const;
   float m_zfPlane[3] = {0.0f, 0.0f, 1.0f};  // depth plane of the last triangle drawn with z freeze off
   float m_zfSent[3] = {0.0f, 0.0f, 1.0f};   // the plane Aurora has (its default: far)
+  uint32_t m_zfSeenFrame = 0;               // frame of the last frozen draw (planes are worked out near it)
   void commitHud();
 
   // Vertex arrays (CP array numbering: 0 POS, 1 NRM, 2-3 CLR, 4-11 TEX, 12-15 XF arrays).
@@ -923,11 +924,13 @@ void Bridge::draw(const uint8_t* p, uint32_t size) {
     }
     // Z freeze (GEN_MODE bit 19): triangles drawn with it off set the plane; drawn with it on, Aurora takes
     // their depth from that plane (zfreezePlane).
+    // The planes are only worked out while frozen draws come up (the menus): ~1 ms a frame in a match
+    // otherwise. The first frozen draw after a quiet spell (600 frames) uses the plane of the draws after it.
     if (prim < 5) {
       if (!field(m_genMode, 1, 19)) {
         float pl[3];
-        if (zfreezePlane(p, count, attrs, vat, pl)) memcpy(m_zfPlane, pl, sizeof pl);
-      } else if (memcmp(m_zfPlane, m_zfSent, sizeof m_zfSent) != 0) {
+        if (m_frameSerial - m_zfSeenFrame < 600 && zfreezePlane(p, count, attrs, vat, pl)) memcpy(m_zfPlane, pl, sizeof pl);
+      } else if (m_zfSeenFrame = m_frameSerial, memcmp(m_zfPlane, m_zfSent, sizeof m_zfSent) != 0) {
         memcpy(m_zfSent, m_zfPlane, sizeof m_zfSent);
         aurora(GX_AURORA_LOAD_ZFREEZE_PLANE);
         for (float f : m_zfSent) {

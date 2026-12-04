@@ -1045,8 +1045,11 @@ int main(int argc, char** argv) {
             nf++;
           }
           if (now - secStart >= std::chrono::seconds(1)) {
-            LOG_INFO("pacing: %d frames/s, longest gap %.1f ms, %d over 20 ms, %d presents/s (longest %.1f ms)%s", nf, worst,
-                     hitches, np, worstAny, widescreen::inMatch() ? " (match)" : "");
+            static double lastCpu = 0;
+            const double cpu = mainGuestThreadCpuMs();
+            LOG_INFO("pacing: %d frames/s, longest gap %.1f ms, %d over 20 ms, %d presents/s (longest %.1f ms), game CPU %.2f ms/frame%s",
+                     nf, worst, hitches, np, worstAny, nf ? (cpu - lastCpu) / nf : 0.0, widescreen::inMatch() ? " (match)" : "");
+            lastCpu = cpu;
             nf = np = hitches = 0;
             worst = worstAny = 0;
             secStart = now;

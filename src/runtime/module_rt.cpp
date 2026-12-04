@@ -2,6 +2,8 @@
 // ctx.h, forwarded to the runtime that loaded the module.
 #include "module_abi.h"
 
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
 
 #ifdef _WIN32
@@ -40,6 +42,20 @@ void psqLoad(Ctx& c, int fd, uint32_t ea, int w, int i) {
   // cuts): one read for both elements. Same results as psqLoadImpl.
   const uint32_t g = c.gqr[i];
   const uint32_t type = (g >> 16) & 7;
+  if (w && type >= 4 && !isSlow(ea) && (ea & kMemMask) + 2 <= kMemMask) {  // one element, ps1 = 1.0
+    const float m = psqDequant((g >> 24) & 63);
+    const uint8_t* p = g_mem + (ea & kMemMask);
+    float a;
+    switch (type) {
+    case 4: a = (float)p[0] * m; break;
+    case 5: a = (float)(uint16_t)(p[0] << 8 | p[1]) * m; break;
+    case 6: a = (float)(int8_t)p[0] * m; break;
+    default: a = (float)(int16_t)(p[0] << 8 | p[1]) * m; break;
+    }
+    c.f[fd].d = a;
+    c.ps1[fd] = 1.0f;
+    return;
+  }
   if (!w && type >= 4 && !isSlow(ea) && (ea & kMemMask) + 4 <= kMemMask) {
     const float m = psqDequant((g >> 24) & 63);
     const uint8_t* p = g_mem + (ea & kMemMask);
@@ -77,3 +93,11 @@ MGTT_EXPORT const guest::GameModule* mgtt_module_init(const guest::RuntimeApi* a
   if (const char* e = getenv("MGTT_PSQ_SLOW"); e && *e && *e != '0') guest::g_psqInline = false;
   return guest::builtinModule();
 }
+
+// Dev timing of recompiled functions (tools/recomp/recomp.py MGTT_RECOMP_TIMED): calls over 1 ms are printed.
+namespace guest {
+uint64_t hostNs() { return (uint64_t)std::chrono::steady_clock::now().time_since_epoch().count(); }
+void noteTimed(uint32_t pc, uint64_t ns) {
+  if (ns > 1000000) fprintf(stderr, "[timed] %08X %.2f ms\n", pc, ns / 1e6);
+}
+}  // namespace guest

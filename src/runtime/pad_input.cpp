@@ -106,12 +106,17 @@ void publish(const Pad pads[kPorts]) {
   memcpy(g_pads, pads, sizeof(g_pads));
 }
 
+// MGTT_INPUT_CLOCK=reads: script frames count the game's pad reads (one per game frame) instead of VI
+// retraces, so a slow frame does not shift the later input against the game (reproducible test runs).
+static const bool g_readClock = getenv("MGTT_INPUT_CLOCK") && !strcmp(getenv("MGTT_INPUT_CLOCK"), "reads");
+
 void read(Pad pads[kPorts]) {
   {
     std::lock_guard lk(g_mutex);
     if (!g_scriptLoaded) loadScript();
     memcpy(pads, g_pads, sizeof(g_pads));
   }
+  if (g_readClock) g_frame.fetch_add(1);
   uint32_t f = g_frame.load();
   if (f < g_pressStartUntil.load()) pads[0].button |= 0x1000;  // PAD_BUTTON_START (skip intro)
   if (g_script.empty()) return;
@@ -160,7 +165,9 @@ bool takeMotor(int port, uint32_t* cmd) {
   return true;
 }
 
-void tick() { g_frame.fetch_add(1); }
+void tick() {
+  if (!g_readClock) g_frame.fetch_add(1);
+}
 
 void pressStart(uint32_t frames) { g_pressStartUntil.store(g_frame.load() + frames); }
 

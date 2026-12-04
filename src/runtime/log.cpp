@@ -131,6 +131,14 @@ void rememberMainThreadHandle() {
   g_mainThreadHandle = h;
 }
 
+double mainGuestThreadCpuMs() {
+  HANDLE h = static_cast<HANDLE>(g_mainThreadHandle);
+  FILETIME c, e, k, u;
+  if (!h || !GetThreadTimes(h, &c, &e, &k, &u)) return 0;
+  auto ms = [](FILETIME f) { return (double)(((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime) / 1e4; };
+  return ms(k) + ms(u);
+}
+
 // Native instruction pointer of the main guest thread (suspended briefly), 0 if unavailable.
 static uint64_t sampleMainThreadIp() {
   HANDLE h = static_cast<HANDLE>(g_mainThreadHandle);
@@ -142,9 +150,9 @@ static uint64_t sampleMainThreadIp() {
   return ip;
 }
 
-// The main guest thread's IP and its two callers (StackWalk64 on the suspended thread).
-static void sampleMainThreadChain(uint64_t out[3]) {
-  out[0] = out[1] = out[2] = 0;
+// The main guest thread's IP and its callers (StackWalk64 on the suspended thread), n frames.
+static void sampleMainThreadChainN(uint64_t* out, int n) {
+  for (int i = 0; i < n; i++) out[i] = 0;
   HANDLE h = static_cast<HANDLE>(g_mainThreadHandle);
   if (!h || SuspendThread(h) == (DWORD)-1) return;
   CONTEXT ctx{};
@@ -160,7 +168,7 @@ static void sampleMainThreadChain(uint64_t out[3]) {
     HANDLE proc = GetCurrentProcess();
     static bool symInit = SymInitialize(proc, nullptr, TRUE);
     (void)symInit;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < n; i++) {
       if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, proc, h, &f, &ctx, nullptr, SymFunctionTableAccess64,
                        SymGetModuleBase64, nullptr))
         break;
@@ -169,6 +177,8 @@ static void sampleMainThreadChain(uint64_t out[3]) {
   }
   ResumeThread(h);
 }
+
+static void sampleMainThreadChain(uint64_t out[3]) { sampleMainThreadChainN(out, 3); }
 
 static void logNativeSymbol(uint64_t ip, double pct) {
   HANDLE proc = GetCurrentProcess();
@@ -184,8 +194,10 @@ static void logNativeSymbol(uint64_t ip, double pct) {
 }
 #else
 static void dumpNativeStack() {}
+double mainGuestThreadCpuMs() { return 0; }
 static uint64_t sampleMainThreadIp() { return 0; }
 static void sampleMainThreadChain(uint64_t out[3]) { out[0] = out[1] = out[2] = 0; }
+static void sampleMainThreadChainN(uint64_t* out, int n) { for (int i = 0; i < n; i++) out[i] = 0; }
 static void logNativeSymbol(uint64_t, double) {}
 #endif
 
@@ -313,6 +325,32 @@ static void startProfiler() {
         DWORD64 disp = 0;
         byName[SymFromAddr(proc, ip, &disp, sym) ? std::string(sym->Name) : std::string("?")] += n;
       }
+      // MGTT_PROFILE_LINES=<substring>: also source lines of the functions whose name contains it.
+      if (const char* want = getenv("MGTT_PROFILE_LINES")) {
+        SymSetOptions(SymGetOptions() | SYMOPT_LOAD_LINES);
+        std::unordered_map<std::string, uint32_t> lines;
+        for (auto& [ip, n] : native) {
+          sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+          sym->MaxNameLen = 255;
+          DWORD64 disp = 0;
+          if (!SymFromAddr(proc, ip, &disp, sym) || !strstr(sym->Name, want)) continue;
+          IMAGEHLP_LINE64 ln{};
+          ln.SizeOfStruct = sizeof(ln);
+          DWORD d2 = 0;
+          char key[300];
+          if (SymGetLineFromAddr64(proc, ip, &d2, &ln)) {
+            const char* f = strrchr(ln.FileName, '\\');
+            snprintf(key, sizeof key, "%s:%lu", f ? f + 1 : ln.FileName, ln.LineNumber);
+          } else {
+            snprintf(key, sizeof key, "%s+?", sym->Name);
+          }
+          lines[key] += n;
+        }
+        std::vector<std::pair<std::string, uint32_t>> lv(lines.begin(), lines.end());
+        std::sort(lv.begin(), lv.end(), [](auto& a, auto& b) { return a.second > b.second; });
+        for (size_t i = 0; i < lv.size() && i < 40; i++)
+          logf(LogLevel::Info, "profile line %5.2f%% %s", 100.0 * lv[i].second / samples, lv[i].first.c_str());
+      }
     }
     if (chains) {
       HANDLE proc = GetCurrentProcess();
@@ -362,7 +400,9 @@ static void startSpikeProfiler() {
       uint32_t fn;
       uint64_t ip;
       uint32_t other;  // the other guest threads' last functions (one per sample, round robin)
+      std::array<uint64_t, 24> chain;  // MGTT_SPIKES_DEEP=1: native stack (inclusive time per function)
     };
+    static const bool deep = getenv("MGTT_SPIKES_DEEP") != nullptr;
     std::vector<guest::TraceRing*> others;
     uint64_t othersAt = 0;
     uint32_t rr = 0;
@@ -384,7 +424,14 @@ static void startSpikeProfiler() {
         guest::TraceRing* r = others[rr++ % others.size()];
         other = r->addr[(r->pos - 1) & 63];
       }
-      samples.push_back({now, main->addr[(main->pos - 1) & 63], sampleMainThreadIp(), other});
+      Sample smp{now, main->addr[(main->pos - 1) & 63], 0, other, {}};
+      if (deep) {
+        sampleMainThreadChainN(smp.chain.data(), (int)smp.chain.size());
+        smp.ip = smp.chain[0];
+      } else {
+        smp.ip = sampleMainThreadIp();
+      }
+      samples.push_back(smp);
       while (!samples.empty() && now - samples.front().ns > 2'000'000'000ull) samples.pop_front();
       // A frame overdue by 80 ms: where every guest thread is (once per stall).
       static uint32_t dumpedFor = ~0u;
@@ -399,7 +446,7 @@ static void startSpikeProfiler() {
         const double ms = prevFrame ? (at - prevFrame) / 1e6 : 0;
         if (ms > limitMs) {
           std::unordered_map<uint32_t, uint32_t> fn, oth;
-          std::unordered_map<std::string, uint32_t> native;
+          std::unordered_map<std::string, uint32_t> native, incl;
           uint32_t n = 0;
 #ifdef _WIN32
           HANDLE proc = GetCurrentProcess();
@@ -418,6 +465,16 @@ static void startSpikeProfiler() {
             sym->MaxNameLen = 255;
             DWORD64 disp = 0;
             native[x.ip && SymFromAddr(proc, x.ip, &disp, sym) ? std::string(sym->Name) : std::string("?")]++;
+            if (deep) {
+              std::vector<std::string> seen;
+              for (uint64_t ip : x.chain) {
+                if (!ip) break;
+                sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+                sym->MaxNameLen = 255;
+                std::string nm = SymFromAddr(proc, ip, &disp, sym) ? std::string(sym->Name) : std::string("?");
+                if (std::find(seen.begin(), seen.end(), nm) == seen.end()) seen.push_back(nm), incl[nm]++;
+              }
+            }
 #endif
           }
           auto top = [&](auto& m) {
@@ -445,6 +502,16 @@ static void startSpikeProfiler() {
             line += part;
           }
           if (!line.empty()) logf(LogLevel::Info, "spike other threads:%s", line.c_str());
+          if (deep) {
+            std::vector<std::pair<std::string, uint32_t>> v(incl.begin(), incl.end());
+            std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second > b.second; });
+            line.clear();
+            for (size_t k = 0; k < v.size() && k < 24; k++) {
+              snprintf(part, sizeof part, " %.40s %.0f%%;", v[k].first.c_str(), 100.0 * v[k].second / (n ? n : 1u));
+              line += part;
+            }
+            logf(LogLevel::Info, "spike inclusive:%s", line.c_str());
+          }
           reports++;
         }
         prevFrame = at;
