@@ -127,6 +127,43 @@ static void cheats() {
     if (st.infinitePowerShots && match && s_power[n] && v + 1 == s_power[n]) guest::wr8(a, s_power[n]);
     else s_power[n] = v;
   }
+  if (!match) return;
+  // No wind: 0x804E6854 is the hole's wind speed (float, m/s; the HUD shows it in mph and the wind sound
+  // 0x804B37B0 is skipped at 0). Verified: 30.0 written there showed 67 mph and moved a drive's landing
+  // spot by ~80 units; with 0 the wind has no effect. 0x804E6850 is the direction (left as is).
+  if (st.noWind) guest::wr32(0x804E6854, 0);
+  if (!st.zToHole && !st.oneStroke && !st.fairwayLie) return;
+  // The golfer who is up (meter +0x34) and, through his player record (+0x25C), the round info the swing
+  // code uses (record +8; 0x806CB340 + n * 0x1C8): +0x1BC strokes on this hole (byte), +0xE2 lie of the ball
+  // (halfword: 0 tee, 1 fairway, 2 green, 0x0B fringe; 3, 4 and 0x0A are rough/bunker lies seen in play),
+  // +0xE8 the ball (+0x4C state: 1 at rest, 2 in flight, 3 rolling; +0x50 velocity; +0x9C position).
+  // Human golfers only (golfer +0x184 = computer player).
+  const uint32_t golfer = guest::rd32(kMeterGolfer);
+  if (golfer < 0x80000000 || golfer >= 0x81800000 - 0x200 || guest::rd8(golfer + 0x184)) return;
+  const uint32_t record = guest::rd32(golfer + 0x25C);
+  if (record < 0x804ECE70 || (record - 0x804ECE70) % 0x5204 || (record - 0x804ECE70) / 0x5204 > 3) return;
+  const uint32_t info = guest::rd32(record + 8);
+  if (info < 0x80000000 || info >= 0x81800000 - 0x200) return;
+  // Always 1st stroke: the stroke count of the hole stays at 1 (every hole is scored as a hole in one).
+  if (st.oneStroke && guest::rd8(info + 0x1BC) > 1) guest::wr8(info + 0x1BC, 1);
+  // Ball always on the fairway: a rough or bunker lie becomes fairway (water/out of bounds are not touched).
+  if (st.fairwayLie) {
+    const uint16_t lie = guest::rd16(info + 0xE2);
+    if (lie == 3 || lie == 4 || lie == 0x0A) guest::wr16(info + 0xE2, 1);
+  }
+  // Z to the hole: holding Z while the ball flies or rolls puts it on the cup (0x804E6864, x y z) at rest;
+  // the game's own cup check then holes it. Z from the game's pad copy (0x8026BB60, port 1, as the Dolphin
+  // code used).
+  if (st.zToHole && (guest::rd16(0x8026BB60) & 0x0010)) {
+    const uint32_t ball = info + 0xE8;
+    const uint32_t state = guest::rd32(ball + 0x4C);
+    if (state == 2 || state == 3) {
+      for (int k = 0; k < 3; k++) {
+        guest::wr32(ball + 0x9C + 4 * k, guest::rd32(0x804E6864 + 4 * k));
+        guest::wr32(ball + 0x50 + 4 * k, 0);
+      }
+    }
+  }
 }
 
 void retrace() {

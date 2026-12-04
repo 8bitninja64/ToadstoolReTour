@@ -31,6 +31,11 @@ Golfer struct: +0x184 computer-player flag (presses generated from +0x1AC..), +0
 jump table in 0x80412F6C), +0x234 Auto (A at the power press), +0x250 meter half length, +0x25C player record
 (0x804ECE70 + n*0x5204). Player record +0x5200: power shots left (6 per round).
 
+## Round info (player record +8 = 0x806CB340 + n * 0x1C8)
+
++0xE2 lie (halfword), +0xE8 the ball (+0x4C state 1 rest, 2 flight, 3 rolling, 4 in the cup), +0x1BC strokes on
+the hole, +0x1BD putts. 0x8026BB60 = the game's copy of pad 1 buttons (A 0x100, Z 0x10).
+
 ## Debug switches (0x80018B78)
 
 `0x80018B78(id)` returns bit (id & 15) of halfword (id >> 4) of the table at 0x8023F9F8 (all zero in a normal
@@ -46,9 +51,9 @@ a lead for another cheat: set it with MGTT_POKE (halfword 0x8023F9F8 + (id >> 4)
 |---|---|---|
 | Unlock all tours / players | 0x8022A3CE / 0x8022A3CC | used by unlock_all (verified earlier) |
 | Infinite power shots | 0x804F2070 (+0x5204 per player) | verified: a power shot took it 6 -> 5; the cheat puts it back |
-| Always 1st stroke / give up | 0x806CB4FC (+0x1C8 per player), top byte = strokes | stroke counter confirmed; not added (score cheat) |
-| Ball terrain always fairway | 0x806CB422 | lie values change (1, 4) per shot; not added (water/OB codes unknown) |
-| No wind | 0x804E6854 | stays 0 on holes 1 and 2 (no wind there): unverified, not added |
+| Always 1st stroke | 0x806CB4FC (+0x1C8 per player), top byte = strokes | added (one_stroke): count kept at 1 over 3 holes; the 12-stroke give-up then never triggers |
+| Ball terrain always fairway | 0x806CB422 | added (fairway_lie) for the lies seen: 3, 4, 0x0A -> 1 (0 tee, 1 fairway, 2 green, 0x0B fringe left alone; water/OB codes unknown) |
+| No wind | 0x804E6854 (float m/s; 0x804E6850 direction) | added (no_wind): 30.0 poked showed 67 mph and moved the drive ~80 units; with no_wind the drive landed bit-exactly where the calm run did |
 | Infinite mulligans | 0x804F2071 | 0 in stroke play; unverified |
 | 999 coins P1 | 0x806CB342 | not tested |
-| Press Z before landing to go in hole | code patch at 0x80418834 | needs a hook in recompiled overlay code; not done |
+| Press Z before landing to go in hole | code patch at 0x80418834 | added without a code patch (z_to_hole): Z held while the ball state is 2/3 puts the ball (0x806CB428: +0x4C state, +0x50 velocity, +0x9C position) on the cup 0x804E6864 at rest; the game holed it (state 4) and finished the hole at 1 stroke |

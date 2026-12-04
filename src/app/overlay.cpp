@@ -697,6 +697,16 @@ bool drawGame(settings::Settings& st) {
   changed |= ImGui::Checkbox("Infinite power shots", &st.infinitePowerShots);
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("Power shots are never used up (every golfer). Applies immediately.");
+  changed |= ImGui::Checkbox("No wind", &st.noWind);
+  changed |= ImGui::Checkbox("Hold Z to sink the ball", &st.zToHole);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Hold Z (controller 1) while your ball is in the air or rolling: it drops into the hole.");
+  changed |= ImGui::Checkbox("Every hole in one stroke", &st.oneStroke);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Your stroke count stays at 1, so every hole you finish scores as a hole in one.");
+  changed |= ImGui::Checkbox("Ball always lies on the fairway", &st.fairwayLie);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("When your ball stops in the rough or a bunker, you play it as if from the fairway.");
   subHeader("Discord");
   changed |= ImGui::Checkbox("Show what you are playing in Discord", &st.discordPresence);
   if (ImGui::IsItemHovered())

@@ -24,6 +24,10 @@ struct Settings {
   bool unlockAll = false;  // all tours, modes and characters (written each frame; saved by the game's autosave)
   bool perfectImpact = false;      // cheat: Auto shots always get the perfect impact (game debug flag 41)
   bool infinitePowerShots = false; // cheat: power shots are never used up
+  bool noWind = false;             // cheat: no wind on any hole
+  bool zToHole = false;            // cheat: hold Z while the ball flies or rolls to put it in the hole
+  bool oneStroke = false;          // cheat: the stroke count stays at 1 (every hole a hole in one)
+  bool fairwayLie = false;         // cheat: rough and bunker lies become fairway
   uint32_t fastForward = 3;  // speed while the fast-forward key is held (Tab / gamepad right stick click): 2..8
   bool fastForwardToggle = false;  // the key toggles fast-forward instead of holding it
   bool updateCheck = false;  // look for a newer release on GitHub at startup (off: no releases yet)

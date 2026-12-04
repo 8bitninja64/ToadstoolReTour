@@ -111,6 +111,10 @@ static void applySetting(const std::string& key, const std::string& v) {
   else if (key == "unlock_all") s.unlockAll = parseBool(v);
   else if (key == "perfect_impact") s.perfectImpact = parseBool(v);
   else if (key == "infinite_power_shots") s.infinitePowerShots = parseBool(v);
+  else if (key == "no_wind") s.noWind = parseBool(v);
+  else if (key == "z_to_hole") s.zToHole = parseBool(v);
+  else if (key == "one_stroke") s.oneStroke = parseBool(v);
+  else if (key == "fairway_lie") s.fairwayLie = parseBool(v);
   else if (key == "fast_forward") s.fastForward = (uint32_t)atoi(v.c_str());
   else if (key == "fast_forward_toggle") s.fastForwardToggle = parseBool(v);
   else if (key == "update_check") s.updateCheck = parseBool(v);
@@ -209,6 +213,10 @@ void save() {
       << "unlock_all = " << (s.unlockAll ? "on" : "off") << "   # all tours, modes and characters (kept by the game's autosave)\n"
       << "perfect_impact = " << (s.perfectImpact ? "on" : "off") << "   # cheat: Auto shots always hit the perfect impact\n"
       << "infinite_power_shots = " << (s.infinitePowerShots ? "on" : "off") << "   # cheat: power shots are never used up\n"
+      << "no_wind = " << (s.noWind ? "on" : "off") << "   # cheat: no wind on any hole\n"
+      << "z_to_hole = " << (s.zToHole ? "on" : "off") << "   # cheat: hold Z while the ball flies or rolls: it goes in\n"
+      << "one_stroke = " << (s.oneStroke ? "on" : "off") << "   # cheat: stroke count stays at 1 (every hole a hole in one)\n"
+      << "fairway_lie = " << (s.fairwayLie ? "on" : "off") << "   # cheat: rough and bunker lies become fairway\n"
       << "fast_forward = " << s.fastForward << "   # speed while Tab / right stick click is held: 2..8\n"
       << "fast_forward_toggle = " << (s.fastForwardToggle ? "on" : "off") << "   # the key toggles instead of holding\n"
       << "update_check = " << (s.updateCheck ? "on" : "off") << "   # look for a new release at startup (F1 > Update)\n"
