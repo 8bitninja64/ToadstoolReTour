@@ -18,6 +18,7 @@ struct TraceRing;
 void setTraceRingSource(guest::TraceRing* (*source)());  // game module's per-thread ring
 void unregisterTraceRing();              // before such a thread exits
 void startWatchdog();                    // MGTT_WATCHDOG=<secs>: periodic trace dumps
+void noteGuestFrame();                   // a guest frame was handed off (MGTT_SPIKES: slow-frame profiles)
 void installCrashHandler();              // logs host exceptions with guest traces
 
 #define LOG_DEBUG(...) \

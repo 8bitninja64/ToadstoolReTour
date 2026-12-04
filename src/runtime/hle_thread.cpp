@@ -119,7 +119,10 @@ void alarmThread() {
       g_alarms.erase(next);
     }
     bool periodic = next->second.period != 0;
+    static const bool alarmLog = getenv("MGTT_ALARM_LOG") != nullptr;
+    if (alarmLog && !periodic) logf(LogLevel::Info, "alarm %08X fires (handler %08X), %.2f ms late", alarm, handler, ticksToNs(now - next->second.fire) / 1e6);
     sched::postIrq([alarm, handler, periodic](guest::Ctx& c) {
+      if (alarmLog && !periodic) logf(LogLevel::Info, "alarm %08X handler runs", alarm);
       // Skip if the alarm was cancelled or re-armed with another handler meanwhile.
       if (guest::rd32(alarm) != handler) return;
       if (!periodic) guest::wr32(alarm, 0);
@@ -150,6 +153,8 @@ uint64_t arg64(guest::Ctx& c, int reg) { return ((uint64_t)c.r[reg] << 32) | c.r
 // void OSSetAlarm(OSAlarm*, OSTime tick, OSAlarmHandler)  -- tick in r5:r6
 HLE(OSSetAlarm) {
   uint64_t now = guest::timeBase();
+  static const bool alarmLog = getenv("MGTT_ALARM_LOG") != nullptr;
+  if (alarmLog) logf(LogLevel::Info, "alarm %08X set: %.2f ms, handler %08X", c.r[3], ticksToNs(arg64(c, 5)) / 1e6, c.r[7]);
   armAlarm(c.r[3], {now + arg64(c, 5), 0, 0, c.r[7]});
 }
 

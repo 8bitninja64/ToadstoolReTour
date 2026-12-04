@@ -36,6 +36,24 @@ uint64_t timeBase() { return g_api->timeBase(); }
 bool g_psqInline = true;
 void psqLoad(Ctx& c, int fd, uint32_t ea, int w, int i) {
   if (BL_UNLIKELY(!g_psqInline)) return g_api->psqLoad(c, fd, ea, w, i);
+  // Quantized pairs from RAM (vertex/animation data the game unpacks in bulk, the hot case at camera
+  // cuts): one read for both elements. Same results as psqLoadImpl.
+  const uint32_t g = c.gqr[i];
+  const uint32_t type = (g >> 16) & 7;
+  if (!w && type >= 4 && !isSlow(ea) && (ea & kMemMask) + 4 <= kMemMask) {
+    const float m = psqDequant((g >> 24) & 63);
+    const uint8_t* p = g_mem + (ea & kMemMask);
+    float a, b;
+    switch (type) {
+    case 4: a = (float)p[0] * m, b = (float)p[1] * m; break;
+    case 5: a = (float)(uint16_t)(p[0] << 8 | p[1]) * m, b = (float)(uint16_t)(p[2] << 8 | p[3]) * m; break;
+    case 6: a = (float)(int8_t)p[0] * m, b = (float)(int8_t)p[1] * m; break;
+    default: a = (float)(int16_t)(p[0] << 8 | p[1]) * m, b = (float)(int16_t)(p[2] << 8 | p[3]) * m; break;
+    }
+    c.f[fd].d = a;
+    c.ps1[fd] = b;
+    return;
+  }
   psqLoadImpl(c, fd, ea, w, i);
 }
 void psqStore(Ctx& c, int fs, uint32_t ea, int w, int i) {

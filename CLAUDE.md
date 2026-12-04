@@ -146,6 +146,23 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
   compiles/waits; AURORA_PIPELINE_THREADS=n. Measure with MGTT_PERF=1 (pacing per second). Warm-cache tests: run
   twice with the SAME exe (a runtime-only rebuild keeps the fingerprint); scripted_run/window_keys copy the
   SQLite -wal/-shm files too (killed runs leave the cache there).
+- Shader precompile: assets/initial_pipeline_cache.db (copied next to the exe, packaged) seeds every player's
+  pipeline cache; main() waits for all of it behind a "Preparing shaders" screen (warmShaders; Aurora patch 0013
+  aurora_get_pending_pipelines; ~0.6 s warm, 10-15 s cold for ~900). The first-start compile also starts
+  "ToadstoolReTour --precompile-shaders" next to make_module (Windows buildModule / Linux fork). Grow the list:
+  python -I tools/dev/merge_pipeline_cache.py <run>/appdata/Toadstool ReTour/pipeline_cache.db (rows are
+  render-state configs, not game data). MGTT_NO_SHADER_WARMUP=1 skips. Patch 0012 bounded waits: a pipeline that
+  timed out is not waited for again and all bounded waits of a frame share one 4 ms budget.
+- Pacing diagnostics: MGTT_PERF=1 also logs "hitch" lines (game frame late vs Aurora begin/process/end).
+  MGTT_SPIKES=<ms> (log.cpp) profiles each guest frame slower than <ms> (main thread guest fn + native symbol,
+  other guest threads) and dumps guest thread stacks when no frame came for 80 ms. MGTT_ALARM_LOG=1 logs OSAlarms.
+  "begin" of ~35 ms on every frame = the presentation is throttled by the system (window/display), not the game.
+- Loading pauses (2026-12-04): DVD reads are instant (MGTT_DVD_LATENCY=1 = old 3 MB/s model; it made the
+  menu->match pause ~400 ms, now ~120 ms). The rest: leaving the menus, the main thread waits for the four GBA-link
+  threads (BUC 8043CE70, one per port, 15 ms alarm sleeps) to quit; alarms fire on time and no-GBA stubs did not
+  change it (game logic). Camera cuts (150-350 ms) and the single dropped frames in play are guest compute in
+  CLV (804A6EE8 quantized vertex unpack via psq_l GQR5, 80437168/80436558/804379B4, PSMTX*); heap frees
+  (MemFree pre-hook OverlayFree) no longer copy the code-region table.
 - Frame queues (game_options.cpp FrameQueueTop, hooks.txt 0x800203F0): with render stalls of seconds the
   post-retrace callback (0x8001FAEC) found its display queue (0x80240ED8) empty while the draw-done count
   (r13-0x7BB0) was ahead: OSPanic "queue_top: queue empty" (boot / first hole on cold caches). The hook runs

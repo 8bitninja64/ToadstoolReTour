@@ -62,6 +62,14 @@ void registerDynamicCode(const DynamicCode& code) {
 }
 
 void unregisterDynamicCode(uint32_t base) {
+  // Called for every heap free (OverlayFree): almost never a code module. Look first without the lock or
+  // a copy of the set (a camera cut frees thousands of blocks; each copy was ~16 KB).
+  {
+    const DynSet* cur = g_dynSet.load(std::memory_order_acquire);
+    bool any = false;
+    for (int i = 0; i < cur->count && !any; i++) any = cur->r[i].base == base;
+    if (!any) return;
+  }
   std::lock_guard lk(g_dynMutex);
   const DynSet* cur = g_dynSet.load(std::memory_order_acquire);
   DynSet next;

@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <deque>
 #include <cstring>
 #include <unordered_map>
 #include <chrono>
@@ -332,8 +334,129 @@ static void startProfiler() {
   }).detach();
 }
 
+// MGTT_SPIKES=<ms> (default 25): samples the main guest thread all the time (last entered guest function and
+// the native IP, every ~0.5 ms) and, for each guest frame that took longer than <ms> from the previous
+// handoff (noteGuestFrame), logs where that frame's time went. All in one thread (DbgHelp is not
+// thread-safe): the guest thread only stores a timestamp.
+static std::atomic<uint64_t> g_frameNs{0};
+static std::atomic<uint32_t> g_frameSeq{0};
+void noteGuestFrame() {
+  g_frameNs.store((uint64_t)std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+  g_frameSeq.fetch_add(1, std::memory_order_release);
+}
+
+static void startSpikeProfiler() {
+  const char* s = getenv("MGTT_SPIKES");
+  if (!s) return;
+  const double limitMs = atof(s) > 0 ? atof(s) : 25.0;
+  std::thread([limitMs] {
+    guest::TraceRing* main = nullptr;
+    while (!main) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      std::lock_guard lk(g_ringMutex);
+      for (auto& [name, ring] : g_rings)
+        if (!strcmp(name, "main")) main = ring;
+    }
+    struct Sample {
+      uint64_t ns;
+      uint32_t fn;
+      uint64_t ip;
+      uint32_t other;  // the other guest threads' last functions (one per sample, round robin)
+    };
+    std::vector<guest::TraceRing*> others;
+    uint64_t othersAt = 0;
+    uint32_t rr = 0;
+    std::deque<Sample> samples;
+    uint32_t seq = g_frameSeq.load();
+    uint64_t prevFrame = g_frameNs.load();
+    int reports = 0;
+    while (reports < 200) {
+      const uint64_t now = (uint64_t)std::chrono::steady_clock::now().time_since_epoch().count();
+      if (now - othersAt > 1'000'000'000ull) {
+        othersAt = now;
+        others.clear();
+        std::lock_guard lk(g_ringMutex);
+        for (auto& [name, ring] : g_rings)
+          if (ring != main) others.push_back(ring);
+      }
+      uint32_t other = 0;
+      if (!others.empty()) {
+        guest::TraceRing* r = others[rr++ % others.size()];
+        other = r->addr[(r->pos - 1) & 63];
+      }
+      samples.push_back({now, main->addr[(main->pos - 1) & 63], sampleMainThreadIp(), other});
+      while (!samples.empty() && now - samples.front().ns > 2'000'000'000ull) samples.pop_front();
+      // A frame overdue by 80 ms: where every guest thread is (once per stall).
+      static uint32_t dumpedFor = ~0u;
+      if (prevFrame && dumpedFor != seq && now - prevFrame > 80'000'000ull && now - prevFrame < 1'000'000'000ull) {
+        dumpedFor = seq;
+        logf(LogLevel::Info, "spike: no frame for 80 ms, guest threads:");
+        sched::dumpGuestStacks();
+      }
+      if (const uint32_t q = g_frameSeq.load(std::memory_order_acquire); q != seq) {
+        seq = q;
+        const uint64_t at = g_frameNs.load(std::memory_order_relaxed);
+        const double ms = prevFrame ? (at - prevFrame) / 1e6 : 0;
+        if (ms > limitMs) {
+          std::unordered_map<uint32_t, uint32_t> fn, oth;
+          std::unordered_map<std::string, uint32_t> native;
+          uint32_t n = 0;
+#ifdef _WIN32
+          HANDLE proc = GetCurrentProcess();
+          static bool symInit = SymInitialize(proc, nullptr, TRUE);
+          (void)symInit;
+          alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256];
+          auto* sym = reinterpret_cast<SYMBOL_INFO*>(buf);
+#endif
+          for (const Sample& x : samples) {
+            if (x.ns < prevFrame || x.ns > at) continue;
+            n++;
+            fn[x.fn]++;
+            if (x.other) oth[x.other]++;
+#ifdef _WIN32
+            sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+            sym->MaxNameLen = 255;
+            DWORD64 disp = 0;
+            native[x.ip && SymFromAddr(proc, x.ip, &disp, sym) ? std::string(sym->Name) : std::string("?")]++;
+#endif
+          }
+          auto top = [&](auto& m) {
+            std::vector<std::pair<typename std::decay_t<decltype(m)>::key_type, uint32_t>> v(m.begin(), m.end());
+            std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second > b.second; });
+            if (v.size() > 8) v.resize(8);
+            return v;
+          };
+          std::string line;
+          char part[96];
+          for (auto& [a, c] : top(fn)) {
+            snprintf(part, sizeof part, " %08X %.0f%%", a, 100.0 * c / (n ? n : 1u));
+            line += part;
+          }
+          logf(LogLevel::Info, "spike %.1f ms (%u samples): guest%s", ms, n, line.c_str());
+          line.clear();
+          for (auto& [name, c] : top(native)) {
+            snprintf(part, sizeof part, " %.60s %.0f%%;", name.c_str(), 100.0 * c / (n ? n : 1u));
+            line += part;
+          }
+          logf(LogLevel::Info, "spike native:%s", line.c_str());
+          line.clear();
+          for (auto& [a, c] : top(oth)) {
+            snprintf(part, sizeof part, " %08X %.0f%%", a, 100.0 * c / (n ? n : 1u));
+            line += part;
+          }
+          if (!line.empty()) logf(LogLevel::Info, "spike other threads:%s", line.c_str());
+          reports++;
+        }
+        prevFrame = at;
+      }
+      std::this_thread::sleep_for(std::chrono::microseconds(400));
+    }
+  }).detach();
+}
+
 void startWatchdog() {
   startProfiler();
+  startSpikeProfiler();
   const char* s = getenv("MGTT_WATCHDOG");
   if (!s) return;
   int secs = atoi(s);

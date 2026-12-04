@@ -2029,6 +2029,7 @@ void Bridge::command(const uint8_t* p, uint32_t size) {
 }
 
 void Bridge::endFrame() {
+  noteGuestFrame();
   commitHud();
   finishInterp();  // after commitHud: its insertions shift the recorded offsets
   m_vpLog.clear();

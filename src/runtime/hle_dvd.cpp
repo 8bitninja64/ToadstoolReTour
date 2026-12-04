@@ -57,10 +57,15 @@ void worker() {
     }
     buf.resize(r.length);
     bool ok = g_disc.read(r.discOffset, buf.data(), r.length);
-    // Console-ish timing: seek + ~3 MB/s transfer, capped so loads stay quick.
-    auto us = 300 + (uint64_t)r.length / 16;
-    if (us > 20000) us = 20000;
-    std::this_thread::sleep_for(std::chrono::microseconds(us));
+    // Reads complete as soon as the image has them (still asynchronously, at the guest's next interrupt
+    // point, like the DI interrupt). The old console-ish model (seek + ~3 MB/s, capped at 20 ms a read;
+    // MGTT_DVD_LATENCY=1) added up to the 0.2-0.4 s pauses at menu transitions and course loads.
+    static const bool latency = getenv("MGTT_DVD_LATENCY") && atoi(getenv("MGTT_DVD_LATENCY")) != 0;
+    if (latency) {
+      auto us = 300 + (uint64_t)r.length / 16;
+      if (us > 20000) us = 20000;
+      std::this_thread::sleep_for(std::chrono::microseconds(us));
+    }
     if (g_log) logf(LogLevel::Info, "dvd read done block %08X len %X, posting", r.block, r.length);
     sched::postIrq([r, ok, data = std::move(buf)](guest::Ctx& c) {
       if (g_log) logf(LogLevel::Info, "dvd irq block %08X state %u cb %08X", r.block, guest::rd32(r.block + kCbState), r.callback);

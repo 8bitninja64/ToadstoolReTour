@@ -28,9 +28,14 @@ $psi.EnvironmentVariables["MGTT_INPUT"] = $Keys
 $psi.EnvironmentVariables["MGTT_SHOT"] = $Shots
 $psi.EnvironmentVariables["MGTT_SET"] = "window_width=960;window_height=540;update_check=off;msaa=1" + $(if ($Set) { ";" + ($Set -replace ",", ";") } else { "" })
 foreach ($kv in ($Env -split ";" | Where-Object { $_ })) { $k, $v = $kv -split "=", 2; $psi.EnvironmentVariables[$k] = $v }
+# Keep the display on during the run: with the display asleep the presentation is throttled (~20 fps)
+# and every timing is off. Per-process request, no setting changes.
+Add-Type -Namespace MgttRun -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);' -ErrorAction SilentlyContinue
+[void][MgttRun.Power]::SetThreadExecutionState([uint32]2147483651)  # ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
 $p = [System.Diagnostics.Process]::Start($psi)
 $e = $p.StandardError.ReadToEndAsync(); $o = $p.StandardOutput.ReadToEndAsync()
 if (-not $p.WaitForExit($Wait * 1000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+[void][MgttRun.Power]::SetThreadExecutionState([uint32]2147483648)
 $log = $e.Result + $o.Result
 [IO.File]::WriteAllText("$root\log.txt", $log)
 $exited = if ($p.HasExited -and $p.ExitCode -ne -1) { "exit code $($p.ExitCode)" } else { "killed after $Wait s" }
