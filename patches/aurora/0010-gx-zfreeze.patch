@@ -20,7 +20,7 @@ diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
  /**
 + * Z freeze (GEN_MODE bit 19, GXSetCoPlanar): the depth plane later draws use while it is on.
 + * Must be followed by three f32 values a, b, c: depth = a * x + b * y + c, with x/y in logical
-+ * (EFB) pixels of the viewport space (left = xOrig - 340 - width / 2) and depth normalized as the
++ * (EFB) pixels of the viewport space (left = xOrig - 342 - width / 2) and depth normalized as the
 + * viewport z (GX z / 16777215: 0 near, 1 far). The caller computes it from the last triangle drawn
 + * with z freeze off.
 + */

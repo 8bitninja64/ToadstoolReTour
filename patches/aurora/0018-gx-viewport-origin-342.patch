@@ -1,0 +1,32 @@
+GX: viewport origin 342, as on hardware.
+
+The SDK writes the viewport origin as left + width / 2 + 342 (XF 0x101D/0x101E); Aurora encoded and
+decoded it with 340, so every draw of a recompiled game landed 2 EFB pixels right and down (a black
+band at the top and left) and each copy-and-redraw of the screen moved the picture 2 pixels again.
+
+--- a/lib/dolphin/gx/GXTransform.cpp
++++ b/lib/dolphin/gx/GXTransform.cpp
+@@ -140,8 +140,8 @@ void GXSetViewportJitter(float left, float top, float width, float height, float
+ 
+   sx = width / 2.0f;
+   sy = -height / 2.0f;
+-  ox = 340.0f + (left + width / 2.0f);
+-  oy = 340.0f + (top + height / 2.0f);
++  ox = 342.0f + (left + width / 2.0f);
++  oy = 342.0f + (top + height / 2.0f);
+   zmin = 1.6777215e7f * nearZ;
+   zmax = 1.6777215e7f * farZ;
+   sz = zmax - zmin;
+--- a/lib/gx/regs.cpp
++++ b/lib/gx/regs.cpp
+@@ -913,8 +913,8 @@ void xf_load_viewport(const u8* data) noexcept {
+   f32 width = sx * 2.0f;
+   f32 height = -sy * 2.0f;
+   set_logical_viewport({
+-      .left = ox - 340.0f - width / 2.0f,
+-      .top = oy - 340.0f - height / 2.0f,
++      .left = ox - 342.0f - width / 2.0f,
++      .top = oy - 342.0f - height / 2.0f,
+       .width = width,
+       .height = height,
+       .znear = (oz - sz) / 1.6777215e7f,

@@ -1386,7 +1386,7 @@ bool Bridge::ndcBox(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs,
 // of the background again at the near plane, coplanar with a far quad drawn just before it, so the band stays
 // behind the menu cards; drawn at its own depth it covered their tops. The plane of this draw's first triangle:
 // depth (viewport z / 16777215, 0 near) = a * x + b * y + c in EFB pixels of Aurora's logical viewport space
-// (left = xOrig - 340 - width / 2), with the projection scale in effect (widescreen) applied to x and y.
+// (left = xOrig - 342 - width / 2), with the projection scale in effect (widescreen) applied to x and y.
 bool Bridge::zfreezePlane(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs, uint32_t vat,
                           float out[3]) const {
   const gxfifo::Attr& pos = attrs[gxfifo::kAttrPos];
@@ -1442,8 +1442,8 @@ bool Bridge::zfreezePlane(const uint8_t* p, uint32_t count, const gxfifo::Attr* 
     } else {
       cx = p0 * ex + p1, cy = p2 * ey + p3, cz = p4 * ez + p5;
     }
-    sx[n] = vox - 340.0f + vsx * cx * m_projKx;
-    sy[n] = voy - 340.0f + vsy * cy * m_projKy;
+    sx[n] = vox - 342.0f + vsx * cx * m_projKx;
+    sy[n] = voy - 342.0f + vsy * cy * m_projKy;
     d[n] = (voz + vsz * cz) / 16777215.0f;
   }
   const float e1x = sx[1] - sx[0], e1y = sy[1] - sy[0], e1d = d[1] - d[0];

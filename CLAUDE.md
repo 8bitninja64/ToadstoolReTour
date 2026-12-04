@@ -223,6 +223,10 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
 - Aurora patch 0017: GX lines add the texture offset (BP 0x22 bits 16-18) to S, not T. The putting grid
   (lines, width 3 and 4.2 px, 8x64 I8 texture: S = the line's cross profile, T = the repeating slope streak)
   was blurry and broken with the offset on T.
+- Aurora patch 0018: the XF viewport origin is left + width/2 + 342 (SDK and hardware); Aurora used 340, so every
+  draw sat 2 EFB px right/down (2 px black band top/left in MGTT_SHOT frames) and each screen copy redrawn 1:1
+  moved the picture 2 px again: the "camera jump" at the celebration and leaderboard presses (backdrop: copy
+  640x448 -> 0x0018C780, drawn as a full-screen quad). The bridge's z-freeze plane math uses 342 to match.
   Trainer-style search: MGTT_MEMDUMP=first-last/step (MEM1 snapshots at game frames), MGTT_WATCH / MGTT_WATCHW.
 - Test unlocks: MGTT_POKE=8022A3CE=FFFF/16,8022A3CC=FFFF/16 (all tours/modes and characters). Isolated runs: set
   APPDATA (Windows) to a scratch folder with a copy of Card A/settings/caches, and run from a scratch working dir.
