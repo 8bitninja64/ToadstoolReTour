@@ -22,9 +22,19 @@ See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md
   user data folder (next to settings.ini).
 - **F9**: hide or show the in-match HUD (photo mode; remembered until you press F9 again). F1 > Display also places
   the HUD at the screen edges and sets its size.
-- Every new display option starts at the original look, except two pure quality options that are on by default
-  and can be turned off in F1 > Display: the game's camera widened for widescreen (no pop-in at the sides) and
-  anisotropic filtering on all 3D textures. Shadows are also drawn correctly with the centered widescreen HUD.
+- Every new display option starts at the original look, except three pure quality options that are on by default
+  and can be turned off in F1 > Display: the game's camera widened for widescreen (no pop-in at the sides),
+  anisotropic filtering on all 3D textures, and smooth foliage edges (with MSAA on). Shadows are also drawn
+  correctly with the centered widescreen HUD.
+- **Texture packs** (Dolphin format, `.dds`/`.png` named `tex1_...`): put them anywhere under the `Textures` folder
+  in the user data folder (`%APPDATA%\Toadstool ReTour\Textures` on Windows, `~/.local/share/Toadstool ReTour/Textures`
+  on Linux); they load at start (F1 > Display > Load texture packs, on by default). Dolphin layouts work as they are:
+  `Textures\GFTE01\...`, `Textures\GFT\...`. Recommended: NickPancakes' hand-made 4x UI pack (sharper menu and HUD
+  text, made for this US version), from its
+  [Dolphin forum thread](https://forums.dolphin-emu.org/Thread-mario-golf-toadstool-tour-gcn-4x-ui-texture-pack):
+  open the downloaded zip and copy its `textures\GFT` folder to `Textures\GFT`. The pack also redraws the "Lefty"
+  icon, and its author notes it removes the Mario and Toad pictures from the in-match HUD: delete its
+  `GFT\ui\hud\mario` and `GFT\ui\hud\lie` folders to keep the originals. Packs are made and shared by their authors; none ships with the game.
 - After updating to a version that adds game hooks, the first start compiles the game code from your disc again
   (a few minutes, as on the very first start).
 - **Tab** (or right stick click): fast-forward while held (2-8x, or toggle; F1 > Game).

@@ -561,7 +561,7 @@ bool drawDisplay(settings::Settings& st) {
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("The game's screen-capture effects (such as the glass-shatter camera change) use the\n"
                       "full picture instead of the original half-resolution copy. Applies immediately.");
-  changed |= ImGui::Checkbox("Load texture packs (Textures/GFTE01)", &st.texturePacks);
+  changed |= ImGui::Checkbox("Load texture packs (Textures folder)", &st.texturePacks);
   nextStartNote();
   changed |= ImGui::Checkbox("Dump textures (for pack makers)", &st.dumpTextures);
   nextStartNote();

@@ -1,4 +1,4 @@
-param([string]$Name, [string]$Keys, [string]$Shots, [int]$Wait = 90, [switch]$FreshCard, [string]$Env = "", [string]$CardFrom = "", [string]$Set = "")
+param([string]$Name, [string]$Keys, [string]$Shots, [int]$Wait = 90, [switch]$FreshCard, [string]$Env = "", [string]$CardFrom = "", [string]$Set = "", [string]$Textures = "")
 # Isolated scripted test run. Game output stays local in build/runs/<Name> (git-ignored): its own working dir
 # (MGTT_SHOT writes build/shots there) and its own APPDATA (a copy of your save, settings and shader caches,
 # unless -FreshCard or -CardFrom <Card A folder>), so several runs can go side by side. Windowed 960x540.
@@ -18,6 +18,8 @@ foreach ($f in 'settings.ini', 'dawn_cache.db', 'dawn_cache.db-wal', 'dawn_cache
   $src = "$env:APPDATA\Toadstool ReTour\$f"
   if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src "$root\appdata\Toadstool ReTour\$f" }
 }
+# -Textures <folder>: a texture pack (Dolphin layout, e.g. %APPDATA%\Toadstool ReTour\Textures\GFTE01) for this run, copied as Textures\<its folder name>
+if ($Textures) { Copy-Item -Recurse -LiteralPath $Textures "$root\appdata\Toadstool ReTour\Textures\$(Split-Path -Leaf $Textures)" }
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = "$proj\build\windows-clang\ToadstoolReTour.exe"
 $psi.Arguments = "--disc `"$proj\Mario Golf - Toadstool Tour (USA).rvz`""

@@ -27,7 +27,7 @@ art changes, render-only (no gameplay, physics or timing change), code in the ru
 | # | Technique | Fit for this game | Effort / risk | Decision |
 |---|---|---|---|---|
 | 1 | **Foliage anti-aliasing (alpha to coverage)** for alpha-tested draws when MSAA > 1 | Highest visible gain: trees on every hole | Medium: Aurora patch in the shader generator + pipeline key; low risk | **Done** (2026-12-04, patch 0014, see below) |
-| 2 | **Community 4x UI texture pack** (NickPancakes, Dolphin format) | Sharper HUD/menu 2D at 4K | Low: the Dolphin-format loader exists; verify hashes match, document install (user supplies the pack, never shipped) | **Do (test + docs)** |
+| 2 | **Community 4x UI texture pack** (NickPancakes, Dolphin format) | Sharper HUD/menu 2D at 4K | Low: the Dolphin-format loader exists; verify hashes match, document install (user supplies the pack, never shipped) | **Done** (2026-12-04, see below) |
 | 3 | SMAA 1x as a post AA option (beside FXAA) | Helps msaa = 1 setups (Steam Deck, iGPUs) | Low-medium: WGSL pass in patch 0008's post chain | Later |
 | 4 | Soft shadow filter (blur/PCF when sampling the shadow copy) | Shadows are crisp but hard-edged | Medium; needs the shadow draws identified (bridge already knows the offscreen passes) | Later, default off |
 | 5 | Frame interpolation polish (world-anchored 2D, CPU-written leaves/trail) | 120 Hz smoothness | Medium-high | Already in MODERN_FEATURES "Later" |
@@ -45,6 +45,18 @@ at 94 s (MGTT_FOLIAGE_AA_AT): leaf edges against the sky lose the stair steps an
 identical. 4K pacing with the same warm cache: off 9 late seconds / on 7 (76-77 match s, worst gap 167 ms both),
 game CPU unchanged. Vulkan backend compiled all 2444 boot shaders including the variants; msaa = 1 keeps the
 original pipelines. Shader seed migrated and extended to 1222 pipelines (276 foliage variants).
+
+## #2 community 4x UI pack: result (2026-12-04)
+
+NickPancakes' pack (Dolphin resource-pack zip, manifest version 0.0.1: 271 DDS files under textures/GFT, 269 with
+Dolphin hash names; the other two are unhashed placeholders Dolphin skips too). Aurora registered all 269 with no
+warnings. Two 4K + 4x MSAA runs with the same scripted input and warm cache (with / without the pack, F12 captures
+of title, main menu, character select, tournament select, hole-1 HUD): menu text, dialog boxes, headings, the
+CONTROL/SPIN labels and the HUD course/par/yardage text are visibly sharper with the pack; portraits, 3D and
+backgrounds are unchanged (the pack does not cover them). The pack draws its own "Lefty" club icon. The loader now
+reads everything under Textures (recursive), so Dolphin layouts (Textures/GFT, Textures/GFTE01, an unzipped
+resource pack) all work; tested with the pack in Textures/GFT. Install steps: README "Texture packs". The pack is
+never shipped (no licence stated; players download it from the author's thread).
 
 ## Plan for #1 (foliage AA, as written before the work)
 

@@ -244,7 +244,7 @@ void save() {
       << "colorblind_strength = " << s.colorblindStrength << "   # 0..100 (%)\n"
       << "backend = " << s.backend << "   # auto | d3d11 | d3d12 | vulkan\n"
       << "show_fps = " << (s.showFps ? "on" : "off") << "\n"
-      << "texture_packs = " << (s.texturePacks ? "on" : "off") << "   # Dolphin-format packs in Textures/GFTE01\n"
+      << "texture_packs = " << (s.texturePacks ? "on" : "off") << "   # Dolphin-format packs anywhere under Textures (GFTE01, GFT, ...)\n"
       << "dump_textures = " << (s.dumpTextures ? "on" : "off") << "   # write the game's textures (pack making)\n"
       << "window_width = " << s.windowWidth << "   # 0 = fit to the display\n"
       << "window_height = " << s.windowHeight << "\n"

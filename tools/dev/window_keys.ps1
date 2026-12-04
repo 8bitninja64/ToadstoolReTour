@@ -1,4 +1,4 @@
-param([string]$Name, [string]$Plan, [int]$Wait = 40, [string]$Env = "")
+param([string]$Name, [string]$Plan, [int]$Wait = 40, [string]$Env = "", [string]$Textures = "")
 # Windowed run driven by real keyboard input (for host-side features: the F1 menu, fast-forward), with
 # window captures. Isolated like scripted_run.ps1 (build/runs/<Name>, own APPDATA with a copy of your save,
 # settings and caches); the window is 960x540 and topmost so the keys and captures reach it.
@@ -15,6 +15,8 @@ foreach ($f in 'settings.ini', 'dawn_cache.db', 'dawn_cache.db-wal', 'dawn_cache
   $src = "$env:APPDATA\Toadstool ReTour\$f"
   if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src "$root\appdata\Toadstool ReTour\$f" }
 }
+# -Textures <folder>: a texture pack (Dolphin layout, e.g. %APPDATA%\Toadstool ReTour\Textures\GFTE01) for this run, copied as Textures\<its folder name>
+if ($Textures) { Copy-Item -Recurse -LiteralPath $Textures "$root\appdata\Toadstool ReTour\Textures\$(Split-Path -Leaf $Textures)" }
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices;

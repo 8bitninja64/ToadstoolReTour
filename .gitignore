@@ -12,3 +12,7 @@ dist/
 *.dol
 *.bin
 *.ppm
+
+# Downloaded texture packs / archives (third-party, never committed)
+*.zip
+*.7z

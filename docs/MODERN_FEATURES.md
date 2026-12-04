@@ -19,7 +19,7 @@ Rules for every feature (from the recomp-master graphics module and the project'
 | Post-processing before ImGui: FXAA, CAS-style sharpening, brightness/contrast/gamma/saturation, colour-blind correction (protan/deutan/tritan) | Aurora patch 0008, F1 > Display > Post-processing | menu pixels identical in every A/B; CAS 14.4 -> 26.2, FXAA 15.9 -> 10.2 (msaa 1); defaults = the original copy pipeline; 60 fps with all on + x2; WGSL also runs on Dawn's Vulkan backend |
 | F12 screenshot (render resolution, post applied, no menu) to <user data>/Screenshots | Aurora patch 0009, screenshot.cpp | held frame: identical to the presented image outside the menu; 960x540 .. 5120x2880 saved |
 | F1 > Display sub-headers (Widescreen / Image quality / Post-processing / Frame rate / Screenshots), restart-only items marked "(next start)" | overlay.cpp | window captures with MGTT_MENU_SCROLL |
-| Dolphin-format texture packs, texture dumping | Aurora, F1 > Display | loader on by default |
+| Dolphin-format texture packs (anywhere under Textures: GFTE01, GFT or an unzipped resource pack), texture dumping | Aurora, F1 > Display | loader on by default; NickPancakes 4x UI pack tested (README) |
 | F1 settings menu (also Esc, Z+Start, gamepad Back), pauses the game, gamepad-driven | overlay.cpp | window_keys run `keys2` |
 | Keyboard rebinding, any SDL gamepad, GameCube adapters | Aurora PAD, F1 > Controls | |
 | Rumble (game's PADControlMotor to SDL) | pad_input / main_window | wired, not yet felt on hardware |

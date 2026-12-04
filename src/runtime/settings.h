@@ -60,7 +60,7 @@ struct Settings {
   std::string backend = "auto";  // auto | d3d11 | d3d12 | vulkan
   int windowWidth = 0, windowHeight = 0;  // 0: fit to the display
   bool showFps = false;
-  bool texturePacks = true;   // load Dolphin-format packs from <user data>/Textures/GFTE01
+  bool texturePacks = true;   // load Dolphin-format packs from <user data>/Textures (any subfolder)
   bool dumpTextures = false;  // write the game's textures out (for pack makers)
   // Controls
   ButtonGlyphs buttonGlyphs = ButtonGlyphs::Auto;

@@ -805,9 +805,13 @@ int main(int argc, char** argv) {
   if (st.windowWidth <= 0 || st.windowHeight <= 0) fitWindowToDisplay(aurora_get_window(), st.widescreen);
   applyDisplay();
   if (st.texturePacks) {
-    // Dolphin-format packs (tex1_WxH_hash_fmt.png ...), e.g. from an existing GFTE01 pack.
-    auto packDir = std::filesystem::u8path(userDataDir()) / "Textures" / "GFTE01";
-    auto group = aurora::texture::load_replacement_directory(packDir);
+    // Dolphin-format packs (tex1_WxH_hash_fmt.dds/.png ...). Everything under Textures is read (recursively), so
+    // the Dolphin layouts all work: Textures/GFTE01/..., Textures/GFT/... (3-letter id, e.g. NickPancakes' 4x UI
+    // pack) or an unzipped resource pack (Textures/<pack>/textures/GFT/...). GFTE01 is created as the hint folder.
+    auto texRoot = std::filesystem::u8path(userDataDir()) / "Textures";
+    std::error_code texEc;
+    std::filesystem::create_directories(texRoot / "GFTE01", texEc);
+    auto group = aurora::texture::load_replacement_directory(texRoot);
     (void)group;
   }
   overlay::init({setFullscreen, applyDisplay, applyGraphics, setVolume, requestQuit, restartGame, chooseDisc});
