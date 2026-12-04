@@ -107,6 +107,11 @@ Rules for every feature (from the recomp-master graphics module and the project'
   pack/graphics pass is planned.
 - **Extra content** (for example the community mod's Shy Guy golfer) is out of scope: it changes game data.
 
+## Next evaluation
+
+See docs/GRAPHICS_ENHANCEMENTS.md (2026-12-04): ranked list of remaining image-quality techniques; next is
+foliage anti-aliasing (alpha-tested leaf cards still alias at 4K + MSAA).
+
 ## Sources
 
 - Dolphin wiki, Mario Golf: Toadstool Tour (16:9 Gecko code and its clipping note): https://wiki.dolphin-emu.org/forum/Mario%20Golf:%20Toadstool%20Tour/embed
