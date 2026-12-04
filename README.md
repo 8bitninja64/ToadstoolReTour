@@ -12,8 +12,8 @@ See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md
 ## Playing
 - **F1** (or Esc, Z+Start on a GameCube pad, Back/View on a PC pad): settings menu, pauses the game.
   Display (widescreen and field of view, ultrawide menu limit, resolution and supersampling, anti-aliasing, anisotropic filtering and mip bias,
-  sharpening, colour and colour-blind filters, texture packs, experimental frame interpolation for 120/240 Hz displays), Game (skip intro, fast-forward, unlock everything, cheats: perfect Auto impact, infinite power shots, no wind, hold Z to sink the ball, one-stroke holes, fairway lies, infinite mulligans, 999 coins,
-  Discord status), Audio, Controls (keyboard rebinding, gamepad remapping, button prompts), Disc, Update.
+  sharpening, colour and colour-blind filters, texture packs, experimental frame interpolation for 120/240 Hz displays), Game (skip intro, fast-forward, Discord status), Cheats (unlock everything, perfect Auto impact, infinite power
+  shots and mulligans, no wind, fairway lies, hold Z to sink the ball, one-stroke holes, 999 coins), Audio, Controls (keyboard rebinding, gamepad remapping, button prompts), Disc, Update.
   The menu's button hints follow the controller you used last (Xbox, PlayStation, Nintendo, GameCube or keyboard).
 - **Discord** (off by default): F1 > Game > Discord shows "In the menus" / "On the course" in your Discord status. It
   talks only to the Discord app on your computer and needs your own application ID from discord.com/developers

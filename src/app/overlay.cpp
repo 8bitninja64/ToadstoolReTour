@@ -360,8 +360,8 @@ void loadFonts() {
 unsigned short g_padHeld = 0, g_padPrev = 0;
 bool g_holdInput = false;  // after the menu toggled: pads stay away from the game until released
 int g_section = 0;  // the selected menu section
-enum Section { kDisplay, kGame, kAudio, kControls, kDisc, kUpdate, kAbout, kSectionCount };
-const char* kSectionNames[kSectionCount] = {"Display", "Game", "Audio", "Controls", "Disc", "Update", "About"};
+enum Section { kDisplay, kGame, kCheats, kAudio, kControls, kDisc, kUpdate, kAbout, kSectionCount };
+const char* kSectionNames[kSectionCount] = {"Display", "Game", "Cheats", "Audio", "Controls", "Disc", "Update", "About"};
 // Two panes: the section list and the section's options. Choosing a section moves the highlight
 // into its options; B (Backspace) moves it back to the list. Only the menu key closes the menu.
 enum class Focus { None, Sections, Content };
@@ -666,6 +666,44 @@ bool drawAudio(settings::Settings& st) {
   return changed;
 }
 
+// Cheats (game_options.cpp cheats(); docs/CHEATS_RE.md). All apply at once and only to human golfers.
+void cheatNote(const char* text) {
+  ImGui::Indent();
+  ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+  ImGui::TextWrapped("%s", text);
+  ImGui::PopStyleColor();
+  ImGui::Unindent();
+}
+
+bool drawCheats(settings::Settings& st) {
+  bool changed = false;
+  ImGui::PushStyleColor(ImGuiCol_Text, kGold);
+  changed |= ImGui::Checkbox("Unlock all tours, modes and characters", &st.unlockAll);
+  ImGui::PopStyleColor();
+  cheatNote("Opens everything you would otherwise earn in Tournaments and Character Matches. The game saves it to "
+            "your memory card at its next autosave, so switching this off later does not lock things again.");
+  subHeader("Shots");
+  changed |= ImGui::Checkbox("Perfect impact on Auto shots", &st.perfectImpact);
+  cheatNote("The Auto impact cursor no longer wobbles: every shot gets the dead-centre impact. You still set the power.");
+  changed |= ImGui::Checkbox("Infinite power shots", &st.infinitePowerShots);
+  cheatNote("Power shots are never used up.");
+  changed |= ImGui::Checkbox("Infinite mulligans", &st.infiniteMulligans);
+  cheatNote("99 mulligans that never run out. The game then asks Continue / Mulligans after every shot, in every mode.");
+  changed |= ImGui::Checkbox("No wind", &st.noWind);
+  cheatNote("Every hole is calm.");
+  subHeader("Course");
+  changed |= ImGui::Checkbox("Ball always lies on the fairway", &st.fairwayLie);
+  cheatNote("When your ball stops in the rough or a bunker, you play it as if from the fairway.");
+  changed |= ImGui::Checkbox("Hold Z to sink the ball", &st.zToHole);
+  cheatNote("Hold Z (controller 1) while your ball is in the air or rolling: it drops into the hole.");
+  changed |= ImGui::Checkbox("Every hole in one stroke", &st.oneStroke);
+  cheatNote("Your stroke count stays at 1, so every hole you finish scores as a hole in one (the 12-stroke give-up "
+            "no longer happens).");
+  changed |= ImGui::Checkbox("999 coins (Coin Attack)", &st.maxCoins);
+  cheatNote("Your collected coin count is held at 999.");
+  return changed;
+}
+
 bool drawGame(settings::Settings& st) {
   bool changed = false;
   changed |= ImGui::Checkbox("Skip intro movies at start", &st.skipLogos);
@@ -681,39 +719,6 @@ bool drawGame(settings::Settings& st) {
     changed = true;
   }
   changed |= ImGui::Checkbox("Press once to toggle (instead of holding)", &st.fastForwardToggle);
-  ImGui::Spacing();
-  ImGui::Separator();
-  ImGui::PushStyleColor(ImGuiCol_Text, kGold);
-  changed |= ImGui::Checkbox("Unlock all tours, modes and characters", &st.unlockAll);
-  ImGui::PopStyleColor();
-  ImGui::TextWrapped("Opens everything you would otherwise earn in Tournaments and Character Matches. "
-                     "The game saves it to your memory card at its next autosave, so switching this off "
-                     "later does not lock things again.");
-  subHeader("Cheats");
-  changed |= ImGui::Checkbox("Perfect impact on Auto shots", &st.perfectImpact);
-  if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("With Auto, the impact cursor no longer wobbles: every shot gets the dead-centre impact.\n"
-                      "You still set the power. Only for human players; applies immediately.");
-  changed |= ImGui::Checkbox("Infinite power shots", &st.infinitePowerShots);
-  if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("Power shots are never used up (every golfer). Applies immediately.");
-  changed |= ImGui::Checkbox("No wind", &st.noWind);
-  changed |= ImGui::Checkbox("Hold Z to sink the ball", &st.zToHole);
-  if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("Hold Z (controller 1) while your ball is in the air or rolling: it drops into the hole.");
-  changed |= ImGui::Checkbox("Every hole in one stroke", &st.oneStroke);
-  if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("Your stroke count stays at 1, so every hole you finish scores as a hole in one.");
-  changed |= ImGui::Checkbox("Ball always lies on the fairway", &st.fairwayLie);
-  if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("When your ball stops in the rough or a bunker, you play it as if from the fairway.");
-  changed |= ImGui::Checkbox("Infinite mulligans", &st.infiniteMulligans);
-  if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("99 mulligans that never run out: after every shot you can choose to replay it\n"
-                      "(the game then asks Continue / Mulligans after each shot, in every mode).");
-  changed |= ImGui::Checkbox("999 coins (Coin Attack)", &st.maxCoins);
-  if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("Your collected coin count is held at 999.");
   subHeader("Discord");
   changed |= ImGui::Checkbox("Show what you are playing in Discord", &st.discordPresence);
   if (ImGui::IsItemHovered())
@@ -946,6 +951,7 @@ void drawSettings() {
   switch (g_section) {
   case kDisplay: changed |= drawDisplay(st); break;
   case kGame: changed |= drawGame(st); break;
+  case kCheats: changed |= drawCheats(st); break;
   case kAudio: changed |= drawAudio(st); break;
   case kControls: changed |= drawControls(st); break;
   case kDisc: drawDisc(st); break;

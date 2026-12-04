@@ -1,6 +1,6 @@
 # Cheats: research notes (2026-12-04)
 
-How the cheats in F1 > Game > Cheats were found, what was verified, and leads for more. Addresses are GFTE01
+How the cheats in the F1 menu's Cheats tab were found, what was verified, and leads for more. Addresses are GFTE01
 (USA). The gameplay module (C/L/V) is loaded at 0x80400000 in a match; its .bss addresses below are only valid
 while `widescreen::inMatch()` (the front-end module uses the same range outside a match).
 
