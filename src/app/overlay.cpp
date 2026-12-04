@@ -1021,13 +1021,32 @@ void close() {
   g_capture = -1;
 }
 
-void draw(float presentedFps, unsigned long long frame) {
-  // Scale the UI with the window (the default font is tiny on large or high-DPI windows).
+// Scale the UI with the window (the default font is tiny on large or high-DPI windows).
+static void scaleFonts() {
   ImGuiIO& io = ImGui::GetIO();
   // The fonts are rasterized at kFontPx: scale them to ~18 px per 540 lines of window.
   float px = 18.0f * io.DisplaySize.y / 540.0f;
   px = px < 15.0f ? 15.0f : px > 72.0f ? 72.0f : px;
   io.FontGlobalScale = px / (g_fontBody && g_fontBody->FontSize > 20 ? kFontPx : 13.0f);
+}
+
+void drawProgress(const char* title, const char* detail, float fraction) {
+  scaleFonts();
+  ImGuiIO& io = ImGui::GetIO();
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x * 0.5f, 0), ImGuiCond_Always);
+  if (ImGui::Begin("##progress", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                                              ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs)) {
+    ImGui::TextColored(kGold, "%s", title);
+    ImGui::TextUnformatted(detail);
+    ImGui::ProgressBar(fraction < 0 ? 0 : fraction > 1 ? 1 : fraction, ImVec2(-1, 0));
+  }
+  ImGui::End();
+}
+
+void draw(float presentedFps, unsigned long long frame) {
+  scaleFonts();
+  ImGuiIO& io = ImGui::GetIO();
   if (settings::get().showFps || getenv("MGTT_FRAMENO")) drawFps(presentedFps, frame);
   if (uint32_t ff = hw::g_fastForward.load(); ff > 1 && !g_open) {
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 8, 8), ImGuiCond_Always, ImVec2(1, 0));

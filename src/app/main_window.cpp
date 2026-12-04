@@ -30,6 +30,7 @@
 #include <psapi.h>
 #else
 #include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 #include <aurora/aurora.h>
@@ -43,6 +44,7 @@
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_messagebox.h>
 #include <SDL3/SDL_scancode.h>
+#include <SDL3/SDL_timer.h>
 #include <dolphin/gx.h>
 #include <dolphin/pad.h>
 #include <dolphin/vi.h>
@@ -514,7 +516,21 @@ static bool buildModule(const std::string& dolPath, const std::string& outPath) 
     showError("Cannot start PowerShell to compile the game code.");
     return false;
   }
+  // Meanwhile the shaders (a small window with its own progress bar): the game then starts without
+  // first-time shader compiles. Not fatal if it cannot start: the game warms them at startup instead.
+  std::wstring shaderCmd = L"\"" + std::wstring(exe) + L"\" --precompile-shaders";
+  STARTUPINFOW ssi{};
+  ssi.cb = sizeof(ssi);
+  PROCESS_INFORMATION spi{};
+  const bool shaders = !getenv("MGTT_NO_SHADER_WARMUP") &&
+                       CreateProcessW(nullptr, shaderCmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                                      root.wstring().c_str(), &ssi, &spi);
   WaitForSingleObject(pi.hProcess, INFINITE);
+  if (shaders) {
+    WaitForSingleObject(spi.hProcess, INFINITE);
+    CloseHandle(spi.hThread);
+    CloseHandle(spi.hProcess);
+  }
   DWORD code = 1;
   GetExitCodeProcess(pi.hProcess, &code);
   CloseHandle(pi.hThread);
@@ -583,7 +599,20 @@ static bool buildModule(const std::string& dolPath, const std::string& outPath) 
               "next to ToadstoolReTour.");
     return false;
   }
-  return firststart::build(script.string(), dolPath, outPath, !getenv("MGTT_AUTO_BUILD"));
+  // Meanwhile the shaders, in their own small window (see the Windows version).
+  pid_t shaders = -1;
+  if (!getenv("MGTT_NO_SHADER_WARMUP")) {
+    std::error_code ec;
+    const std::string self = std::filesystem::read_symlink("/proc/self/exe", ec).string();
+    shaders = fork();
+    if (shaders == 0) {
+      execl(self.c_str(), self.c_str(), "--precompile-shaders", (char*)nullptr);
+      _exit(127);
+    }
+  }
+  const bool ok = firststart::build(script.string(), dolPath, outPath, !getenv("MGTT_AUTO_BUILD"));
+  if (shaders > 0) waitpid(shaders, nullptr, 0);
+  return ok;
 }
 #endif
 
@@ -657,6 +686,51 @@ static void invalidateShaderCachesOnUpdate(const std::string& dir) {
   LOG_INFO("new build: cleared the shader caches");
 }
 
+// Builds every shader the game is known to need before it starts: the pipeline cache (pipeline_cache.db,
+// seeded from initial_pipeline_cache.db next to the executable: the shaders of whole play-throughs) is
+// compiled by Aurora's workers right after aurora_initialize. Waiting for it here, behind a progress screen,
+// means no first-time compile in play (a hitch of 50-170 ms each on D3D11). With Dawn's blob cache
+// (dawn_cache.db) warm this takes about a second; cold (first start, a new GPU driver) longer, which is why
+// the first start runs it (--precompile-shaders) while the game code compiles.
+// Returns false when the window was closed.
+static bool warmShaders(bool precompileOnly) {
+  if (getenv("MGTT_NO_SHADER_WARMUP")) return true;
+  const auto t0 = std::chrono::steady_clock::now();
+  size_t total = aurora_get_pending_pipelines(), lastPending = total;
+  if (total == 0) return true;
+  LOG_INFO("preparing %zu shaders", total);
+  auto lastProgress = t0;
+  bool open = true;
+  while (open) {
+    const size_t pending = aurora_get_pending_pipelines();
+    if (pending == 0) break;
+    if (pending > total) total = pending;
+    const auto now = std::chrono::steady_clock::now();
+    if (pending != lastPending) lastPending = pending, lastProgress = now;
+    if (now - lastProgress > std::chrono::seconds(30)) {  // a stuck compile: start anyway
+      LOG_WARN("shader warmup: no progress for 30 s (%zu left)", pending);
+      break;
+    }
+    const AuroraEvent* event = aurora_update();
+    while (event && event->type != AURORA_NONE) {
+      if (event->type == AURORA_EXIT) open = false;
+      ++event;
+    }
+    if (aurora_begin_frame()) {
+      char detail[160];
+      snprintf(detail, sizeof detail, "%s%zu of %zu", precompileOnly ? "While the game code compiles: " : "",
+               total - pending, total);
+      overlay::drawProgress("Preparing shaders", detail, float(total - pending) / float(total));
+      aurora_end_frame();
+    } else {
+      SDL_Delay(5);
+    }
+  }
+  LOG_INFO("shaders ready in %.1f s",
+           std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+  return open;
+}
+
 int main(int argc, char** argv) {
   g_argc = argc;
   g_argv = argv;
@@ -675,7 +749,10 @@ int main(int argc, char** argv) {
   boot.showError = showError;
   boot.buildModule = buildModule;
   boot.userDir = userDataDir();
-  if (!guest::bootFromArgs(argc, argv, &boot)) return 1;
+  // --precompile-shaders: only build the shader cache (started by the first-start compile, next to it).
+  bool precompileOnly = false;
+  for (int i = 1; i < argc; i++) precompileOnly |= strcmp(argv[i], "--precompile-shaders") == 0;
+  if (!precompileOnly && !guest::bootFromArgs(argc, argv, &boot)) return 1;
 
   AuroraConfig config{};
   config.appName = "Toadstool ReTour";
@@ -691,7 +768,8 @@ int main(int argc, char** argv) {
   config.vsync = st.vsync || getenv("MGTT_VSYNC");  // the game paces itself on the VI retrace
   config.msaa = st.msaa;
   config.maxTextureAnisotropy = (uint16_t)st.anisotropy;
-  config.startFullscreen = st.fullscreen;
+  config.startFullscreen = st.fullscreen && !precompileOnly;
+  if (precompileOnly) config.windowWidth = 640, config.windowHeight = 360;
   config.desiredBackend = backendFromSettings(getenv("MGTT_BACKEND") ? getenv("MGTT_BACKEND") : st.backend);
   config.allowCpuAdapter = getenv("MGTT_CPU_GPU") != nullptr;  // software renderers (lavapipe): tests only
   config.allowTextureDumps = st.dumpTextures;
@@ -720,6 +798,12 @@ int main(int argc, char** argv) {
     (void)group;
   }
   overlay::init({setFullscreen, applyDisplay, applyGraphics, setVolume, requestQuit, restartGame, chooseDisc});
+  if (precompileOnly) {
+    SDL_SetWindowTitle(aurora_get_window(), "Toadstool ReTour - preparing shaders");
+    warmShaders(true);
+    aurora_shutdown();
+    return 0;
+  }
   if (st.updateCheck && !getenv("MGTT_NO_UPDATE_CHECK")) update::checkStart();
   discord::start();  // idle unless discord_presence is on with an application id
   if (getenv("MGTT_TOPMOST")) SDL_SetWindowAlwaysOnTop(aurora_get_window(), true);  // for screenshots
@@ -747,6 +831,10 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+  if (!warmShaders(false)) {
+    aurora_shutdown();
+    return 0;
+  }
   gxbridge::init();
   frameshot::init();
   initAudio();
@@ -828,6 +916,10 @@ int main(int argc, char** argv) {
     if (paused) std::this_thread::sleep_for(std::chrono::milliseconds(12));
 
     using clk = std::chrono::steady_clock;
+    // MGTT_PERF hitch breakdown: when the game frame arrived after the last present ended.
+    static clk::time_point lastPresentEnd{};
+    const double gameWaitMs =
+        fresh && lastPresentEnd.time_since_epoch().count() ? std::chrono::duration<double, std::milli>(clk::now() - lastPresentEnd).count() : 0;
     static double tBegin = 0, tProc = 0, tEnd = 0;
     const int K = fresh && !paused && kWanted > 1 ? kWanted : 1;
     bool interp = false;
@@ -943,6 +1035,11 @@ int main(int argc, char** argv) {
               double gap = std::chrono::duration<double, std::milli>(now - last_).count();
               worst = std::max(worst, gap);
               hitches += gap > 20.0;
+              if (gap > 30.0)  // which side was late: the game (its frame) or Aurora (begin/process/end)
+                LOG_INFO("hitch %.1f ms: game frame came %.1f ms after the last present; begin %.1f, process %.1f, end %.1f ms (%zu KB)",
+                         gap, gameWaitMs, std::chrono::duration<double, std::milli>(t1 - t0).count(),
+                         std::chrono::duration<double, std::milli>(t2 - t1).count(),
+                         std::chrono::duration<double, std::milli>(t3 - t2).count(), frame.size() >> 10);
             }
             last_ = now;
             nf++;
@@ -955,6 +1052,7 @@ int main(int argc, char** argv) {
             secStart = now;
           }
         }
+        if (last) lastPresentEnd = clk::now();
         tBegin += std::chrono::duration<double, std::milli>(t1 - t0).count();
         tProc += std::chrono::duration<double, std::milli>(t2 - t1).count();
         tEnd += std::chrono::duration<double, std::milli>(t3 - t2).count();

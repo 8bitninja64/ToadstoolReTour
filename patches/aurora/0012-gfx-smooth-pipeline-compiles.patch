@@ -1,14 +1,3 @@
-Pipeline compiles: several workers, bounded draw waits, slow-compile log.
-
-On D3D11 (FXC) a pipeline takes 50-170 ms to build. With one compile worker the startup warmup of the
-persistent cache took minutes, and draws that wait for their pipeline froze the game for up to seconds
-when a scene brings several new ones (course fly-bys, shots, effects).
-
-- std::clamp(cores / 3, 1, 4) compile workers (AURORA_PIPELINE_THREADS overrides).
-- GX_AURORA_SET_DRAWS_BLOCKING's u8: N > 1 waits at most N ms for a compiling pipeline, then the draw is
-  skipped until it is ready (render-to-texture passes always wait: their result may be kept).
-- AURORA_PIPELOG=1 logs compiles over 20 ms and draw waits over 5 ms.
-diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
 diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
 --- a/lib/gfx/pipeline_cache.cpp
 +++ b/lib/gfx/pipeline_cache.cpp
@@ -28,7 +17,7 @@ diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
  #include <condition_variable>
  #include <deque>
  #include <filesystem>
-@@ -80,7 +82,9 @@
+@@ -80,7 +82,14 @@
  #else
  constexpr size_t BuildPipelinesPerFrame = 1;
  #endif
@@ -36,10 +25,15 @@ diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
 +static std::vector<std::thread> g_pipelineThreads;
 +// Longest wait of a blocking request in ms (0 = until compiled); set around GX lookups (find_pipeline).
 +static thread_local uint32_t t_blockTimeoutMs = 0;
++// Bounded waits: a pipeline that already ran out its wait is not waited for again (every draw using it would
++// cost another timeout), and all bounded waits of one frame share t_blockTimeoutMs.
++static absl::flat_hash_set<PipelineRef> g_waitedOut;
++static uint32_t g_waitFrame = 0;
++static double g_waitFrameMs = 0;
  static std::atomic_bool g_pipelineThreadEnd = false;
  static std::condition_variable g_pipelineQueueCv;
  static std::condition_variable g_pipelineReadyCv;
-@@ -519,8 +523,16 @@
+@@ -519,8 +528,26 @@
    }
  
    if (blocking && !pipelineReady) {
@@ -50,14 +44,24 @@ diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
 +    if (t_blockTimeoutMs == 0) {
 +      g_pipelineReadyCv.wait(lock, ready);
 +    } else {
-+      g_pipelineReadyCv.wait_for(lock, std::chrono::milliseconds(t_blockTimeoutMs), ready);
++      if (g_waitFrame != current_frame()) {
++        g_waitFrame = current_frame();
++        g_waitFrameMs = 0;
++      }
++      const double budget = t_blockTimeoutMs - g_waitFrameMs;
++      if (budget > 0 && !g_waitedOut.contains(runtimeKey)) {
++        if (!g_pipelineReadyCv.wait_for(lock, std::chrono::duration<double, std::milli>(budget), ready)) {
++          g_waitedOut.insert(runtimeKey);
++        }
++        g_waitFrameMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tmpT0).count();
++      }
 +    }
 +    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tmpT0).count(); static int n = 0;
 +    if (getenv("AURORA_PIPELOG") && ms > 5 && n++ < 400) Log.info("draw waited {:.1f} ms for its pipeline (queue {} background {})", ms, g_pipelineQueue.size(), g_backgroundPipelineQueue.size());
    }
    return runtimeKey;
  }
-@@ -981,7 +993,16 @@
+@@ -981,7 +1008,16 @@
        pending = std::move(source.front());
        source.pop_front();
      }
@@ -74,7 +78,7 @@ diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
      const auto pipelineCount = result.pipeline_count();
      {
        std::lock_guard lock{g_pipelineMutex};
-@@ -1095,8 +1116,13 @@
+@@ -1095,8 +1131,13 @@
  
  PipelineRef find_pipeline(const gx::PipelineConfig& config, const RenderTargetLayout& layout, bool blocking) {
    remember_pipeline_config(ShaderType::GX, config, current_frame(), true);
@@ -90,7 +94,7 @@ diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
  }
  
  #ifdef AURORA_ENABLE_RMLUI
-@@ -1146,7 +1172,13 @@
+@@ -1146,7 +1187,13 @@
      g_hasPipelineThread = false;
    } else {
      g_hasPipelineThread = true;
@@ -105,7 +109,7 @@ diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
    }
  
    const size_t loadedCount = load_pipeline_cache();
-@@ -1165,7 +1197,8 @@
+@@ -1165,7 +1212,8 @@
      g_pipelineThreadEnd = true;
      g_pipelineQueueCv.notify_all();
      g_pipelineReadyCv.notify_all();

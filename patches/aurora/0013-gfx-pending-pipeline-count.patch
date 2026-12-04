@@ -1,0 +1,61 @@
+diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -153,6 +153,8 @@
+ 
+ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config);
+ void aurora_shutdown();
++/** Pipelines still queued or compiling (e.g. the warmup of the persistent cache after initialize). */
++size_t aurora_get_pending_pipelines();
+ const AuroraEvent* aurora_update();
+ bool aurora_begin_frame();
+ void aurora_end_frame();
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -4,6 +4,7 @@
+ #ifdef AURORA_ENABLE_GX
+ #include "gfx/resources.hpp"
+ #include "gfx/frame.hpp"
++#include "gfx/pipeline_cache.hpp"
+ #include "gfx/recording.hpp"
+ #include "gfx/render_worker.hpp"
+ #include "gx/command_processor.hpp"
+@@ -476,6 +477,13 @@
+   return aurora::initialize(argc, argv, *config);
+ }
+ void aurora_shutdown() { aurora::shutdown(); }
++size_t aurora_get_pending_pipelines() {
++#ifdef AURORA_ENABLE_GX
++  return aurora::gfx::pending_pipeline_count();
++#else
++  return 0;
++#endif
++}
+ const AuroraEvent* aurora_update() { return aurora::update(); }
+ bool aurora_begin_frame() { return aurora::begin_frame(); }
+ void aurora_end_frame() { aurora::end_frame(); }
+diff --git a/lib/gfx/pipeline_cache.hpp b/lib/gfx/pipeline_cache.hpp
+--- a/lib/gfx/pipeline_cache.hpp
++++ b/lib/gfx/pipeline_cache.hpp
+@@ -42,5 +42,7 @@
+ PipelineRef find_pipeline(const rmlui::PipelineConfig& config);
+ 
+ bool get_pipeline(PipelineRef ref, CompiledPipeline& pipeline);
++// Pipelines queued or compiling (the startup warmup included).
++size_t pending_pipeline_count();
+ 
+ } // namespace aurora::gfx
+diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
+--- a/lib/gfx/pipeline_cache.cpp
++++ b/lib/gfx/pipeline_cache.cpp
+@@ -1258,4 +1258,9 @@
+   return true;
+ }
+ 
++size_t pending_pipeline_count() {
++  std::lock_guard guard{g_pipelineMutex};
++  return g_pendingPipelines.size();
++}
++
+ } // namespace aurora::gfx

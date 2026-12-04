@@ -14,6 +14,7 @@ mkdir -p "$out"
 
 put() { mkdir -p "$(dirname "$out/$2")"; cp "$1" "$out/$2"; }
 put "$bin/ToadstoolReTour" ToadstoolReTour
+put assets/initial_pipeline_cache.db initial_pipeline_cache.db  # shaders built before play
 strip "$out/ToadstoolReTour"
 # MGTT_MAX_GLIBC=2.35 (the release): refuse a runtime that needs a newer glibc than the oldest
 # distributions it is meant for (a build on a newer system would quietly raise the floor).

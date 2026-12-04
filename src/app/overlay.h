@@ -33,5 +33,7 @@ void close();
 // Draw for this frame (call between aurora_begin_frame and aurora_end_frame).
 // presentedFps: frames presented per second; frame: guest frames consumed (for MGTT_FRAMENO).
 void draw(float presentedFps, unsigned long long frame);
+// A full-window progress screen (first start: "Preparing shaders"): title, a line under it, a bar (0..1).
+void drawProgress(const char* title, const char* detail, float fraction);
 
 }  // namespace overlay

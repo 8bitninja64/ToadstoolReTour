@@ -18,6 +18,7 @@ function Put($src, $dst) {
 }
 
 Put "$bin/ToadstoolReTour.exe" "ToadstoolReTour.exe"
+Put "assets/initial_pipeline_cache.db" "initial_pipeline_cache.db"  # shaders built before play
 Get-ChildItem "$bin/*.dll" | Where-Object { $_.Name -ne "mgtt_game.dll" } | ForEach-Object { Put $_.FullName $_.Name }
 foreach ($f in "tools/make_module.ps1", "tools/vsenv.ps1", "tools/gcdisc.py",
                "tools/recomp/analyze.py", "tools/recomp/dol.py", "tools/recomp/ppc.py", "tools/recomp/recomp.py",

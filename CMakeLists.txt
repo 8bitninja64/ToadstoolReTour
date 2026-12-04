@@ -135,6 +135,10 @@ else()
   # Find the game module and shared libraries next to the executable.
   set_target_properties(mgtt mgtt_headless PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
 endif()
+# The shader list Aurora seeds the player's pipeline cache from (tools/dev/merge_pipeline_cache.py).
+add_custom_command(TARGET mgtt POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/assets/initial_pipeline_cache.db
+          $<TARGET_FILE_DIR:mgtt>)
 file(GLOB MGTT_EXTRA_DLLS "${CMAKE_BINARY_DIR}/_deps/dawn_prebuilt-src/bin/*.dll")
 if (MGTT_EXTRA_DLLS)
   add_custom_command(TARGET mgtt POST_BUILD
