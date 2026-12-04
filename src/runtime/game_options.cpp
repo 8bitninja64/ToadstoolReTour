@@ -132,7 +132,7 @@ static void cheats() {
   // 0x804B37B0 is skipped at 0). Verified: 30.0 written there showed 67 mph and moved a drive's landing
   // spot by ~80 units; with 0 the wind has no effect. 0x804E6850 is the direction (left as is).
   if (st.noWind) guest::wr32(0x804E6854, 0);
-  if (!st.zToHole && !st.oneStroke && !st.fairwayLie) return;
+  if (!st.zToHole && !st.oneStroke && !st.fairwayLie && !st.infiniteMulligans && !st.maxCoins) return;
   // The golfer who is up (meter +0x34) and, through his player record (+0x25C), the round info the swing
   // code uses (record +8; 0x806CB340 + n * 0x1C8): +0x1BC strokes on this hole (byte), +0xE2 lie of the ball
   // (halfword: 0 tee, 1 fairway, 2 green, 0x0B fringe; 3, 4 and 0x0A are rough/bunker lies seen in play),
@@ -144,6 +144,13 @@ static void cheats() {
   if (record < 0x804ECE70 || (record - 0x804ECE70) % 0x5204 || (record - 0x804ECE70) / 0x5204 > 3) return;
   const uint32_t info = guest::rd32(record + 8);
   if (info < 0x80000000 || info >= 0x81800000 - 0x200) return;
+  // Infinite mulligans: player record +0x5201 holds the mulligans left (0 in stroke play; +0x5202 counts the ones
+  // used). Held at 99: after every shot the game offers "Continue / Mulligans 99", and taking one replays the
+  // stroke from where it was played (verified: 99 -> 98 and the stroke count went back, then 99 again).
+  if (st.infiniteMulligans && guest::rd8(record + 0x5201) != 99) guest::wr8(record + 0x5201, 99);
+  // 999 coins: round info +0x02 (halfword) counts the coins collected (Coin Attack: the HUD's coin counter went
+  // 1 -> 4 as coins were picked up). Held at 999.
+  if (st.maxCoins && guest::rd16(info + 2) != 999) guest::wr16(info + 2, 999);
   // Always 1st stroke: the stroke count of the hole stays at 1 (every hole is scored as a hole in one).
   if (st.oneStroke && guest::rd8(info + 0x1BC) > 1) guest::wr8(info + 0x1BC, 1);
   // Ball always on the fairway: a rough or bunker lie becomes fairway (water/out of bounds are not touched).

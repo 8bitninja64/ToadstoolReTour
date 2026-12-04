@@ -54,6 +54,6 @@ a lead for another cheat: set it with MGTT_POKE (halfword 0x8023F9F8 + (id >> 4)
 | Always 1st stroke | 0x806CB4FC (+0x1C8 per player), top byte = strokes | added (one_stroke): count kept at 1 over 3 holes; the 12-stroke give-up then never triggers |
 | Ball terrain always fairway | 0x806CB422 | added (fairway_lie) for the lies seen: 3, 4, 0x0A -> 1 (0 tee, 1 fairway, 2 green, 0x0B fringe left alone; water/OB codes unknown) |
 | No wind | 0x804E6854 (float m/s; 0x804E6850 direction) | added (no_wind): 30.0 poked showed 67 mph and moved the drive ~80 units; with no_wind the drive landed bit-exactly where the calm run did |
-| Infinite mulligans | 0x804F2071 | 0 in stroke play; unverified |
-| 999 coins P1 | 0x806CB342 | not tested |
+| Infinite mulligans | 0x804F2071 (record +0x5201; +0x5202 = used) | added (infinite_mulligans, held at 99): the game then offers Continue / Mulligans after each shot; taking one went 99 -> 98, replayed the stroke, back to 99 |
+| 999 coins P1 | 0x806CB342 (round info +0x02) | added (max_coins): Coin Attack HUD counter showed 999 (collected coins counted 1 -> 4 without the cheat). Route: Play Mode carousel, 7 x RIGHT from Star Tournament |
 | Press Z before landing to go in hole | code patch at 0x80418834 | added without a code patch (z_to_hole): Z held while the ball state is 2/3 puts the ball (0x806CB428: +0x4C state, +0x50 velocity, +0x9C position) on the cup 0x804E6864 at rest; the game holed it (state 4) and finished the hole at 1 stroke |

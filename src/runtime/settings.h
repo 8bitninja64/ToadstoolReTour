@@ -28,6 +28,8 @@ struct Settings {
   bool zToHole = false;            // cheat: hold Z while the ball flies or rolls to put it in the hole
   bool oneStroke = false;          // cheat: the stroke count stays at 1 (every hole a hole in one)
   bool fairwayLie = false;         // cheat: rough and bunker lies become fairway
+  bool infiniteMulligans = false;  // cheat: 99 mulligans, always
+  bool maxCoins = false;           // cheat: 999 coins collected (Coin Attack)
   uint32_t fastForward = 3;  // speed while the fast-forward key is held (Tab / gamepad right stick click): 2..8
   bool fastForwardToggle = false;  // the key toggles fast-forward instead of holding it
   bool updateCheck = false;  // look for a newer release on GitHub at startup (off: no releases yet)

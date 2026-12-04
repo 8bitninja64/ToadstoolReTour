@@ -115,6 +115,8 @@ static void applySetting(const std::string& key, const std::string& v) {
   else if (key == "z_to_hole") s.zToHole = parseBool(v);
   else if (key == "one_stroke") s.oneStroke = parseBool(v);
   else if (key == "fairway_lie") s.fairwayLie = parseBool(v);
+  else if (key == "infinite_mulligans") s.infiniteMulligans = parseBool(v);
+  else if (key == "max_coins") s.maxCoins = parseBool(v);
   else if (key == "fast_forward") s.fastForward = (uint32_t)atoi(v.c_str());
   else if (key == "fast_forward_toggle") s.fastForwardToggle = parseBool(v);
   else if (key == "update_check") s.updateCheck = parseBool(v);
@@ -217,6 +219,8 @@ void save() {
       << "z_to_hole = " << (s.zToHole ? "on" : "off") << "   # cheat: hold Z while the ball flies or rolls: it goes in\n"
       << "one_stroke = " << (s.oneStroke ? "on" : "off") << "   # cheat: stroke count stays at 1 (every hole a hole in one)\n"
       << "fairway_lie = " << (s.fairwayLie ? "on" : "off") << "   # cheat: rough and bunker lies become fairway\n"
+      << "infinite_mulligans = " << (s.infiniteMulligans ? "on" : "off") << "   # cheat: 99 mulligans (offered after every shot)\n"
+      << "max_coins = " << (s.maxCoins ? "on" : "off") << "   # cheat: 999 coins collected (Coin Attack)\n"
       << "fast_forward = " << s.fastForward << "   # speed while Tab / right stick click is held: 2..8\n"
       << "fast_forward_toggle = " << (s.fastForwardToggle ? "on" : "off") << "   # the key toggles instead of holding\n"
       << "update_check = " << (s.updateCheck ? "on" : "off") << "   # look for a new release at startup (F1 > Update)\n"

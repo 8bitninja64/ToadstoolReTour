@@ -707,6 +707,13 @@ bool drawGame(settings::Settings& st) {
   changed |= ImGui::Checkbox("Ball always lies on the fairway", &st.fairwayLie);
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("When your ball stops in the rough or a bunker, you play it as if from the fairway.");
+  changed |= ImGui::Checkbox("Infinite mulligans", &st.infiniteMulligans);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("99 mulligans that never run out: after every shot you can choose to replay it\n"
+                      "(the game then asks Continue / Mulligans after each shot, in every mode).");
+  changed |= ImGui::Checkbox("999 coins (Coin Attack)", &st.maxCoins);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Your collected coin count is held at 999.");
   subHeader("Discord");
   changed |= ImGui::Checkbox("Show what you are playing in Discord", &st.discordPresence);
   if (ImGui::IsItemHovered())
