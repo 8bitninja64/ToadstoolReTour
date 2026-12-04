@@ -162,7 +162,8 @@ private:
   std::unordered_map<uint32_t, uint64_t> m_maskTex;
   std::unordered_map<uint32_t, uint8_t> m_maskEdges;  // this frame: texture -> edges its pieces covered
   bool m_menuMode = false;       // this frame is a front-end menu to stretch (latched per frame)
-  // Menu art keeps out of the top/bottom ~12 lines (TV overscan); this zoom fills those bars.
+  // Menu art keeps out of the top/bottom ~12 lines (TV overscan); without the overscan crop
+  // (settings::presentCrop) this zoom fills those bars.
   static constexpr float kMenuZoom = 1.05f;
   bool isFullScreen2d(const uint8_t* p, uint32_t count, const gxfifo::Attr* attrs, uint32_t vat);
   bool samplesScreenCapture() const;
@@ -768,6 +769,16 @@ void Bridge::bp(uint32_t v, const uint8_t* raw) {
   case 0x4B: m_copyDest = field(v, 24, 0) << 5; break;
   case 0x52: {
     if (v & (1u << 14)) {  // display copy: end of the guest frame
+      static const bool dispLog = getenv("MGTT_GX_DISPLOG") != nullptr;
+      if (dispLog) {
+        static uint32_t last = ~0u;
+        const uint32_t key = m_copySrc ^ (m_copySize << 1) ^ (m_bpShadow[0x4E] << 3) ^ v;
+        if (key != last)
+          LOG_INFO("GX display copy: src %u,%u size %ux%u yscale %06X cmd %06X match %d", field(m_copySrc, 10, 0),
+                   field(m_copySrc, 10, 10), field(m_copySize, 10, 0) + 1, field(m_copySize, 10, 10) + 1,
+                   m_bpShadow[0x4E] & 0xFFFFFF, v & 0xFFFFFF, (int)m_inMatch);
+        last = key;
+      }
       endFrame();
       return;
     }
@@ -1259,7 +1270,7 @@ void Bridge::projScale(uint32_t type, float& kx, float& ky) const {
   static const bool wsFixes = !getenv("MGTT_WS_FIXES") || atoi(getenv("MGTT_WS_FIXES")) != 0;
   if (m_offscreen && wsFixes) return;
   if (m_menuMode) {
-    ky = kMenuZoom;
+    ky = settings::cropAspectFactor() < 1.0f ? 1.0f : kMenuZoom;
     kx = menuKx();
     return;
   }
@@ -1273,7 +1284,8 @@ void Bridge::projScale(uint32_t type, float& kx, float& ky) const {
 // Stretched menus on an ultrawide screen: the 4:3 frame is stretched at most to menu_max_aspect (16:9 by
 // default) and pillarboxed beyond it (the margins are cleared black, BP 0x4F/0x50). 1 = fill the window.
 float Bridge::menuKx() {
-  const float cap = settings::get().menuMaxAspect, a = settings::g_displayAspect.load();
+  // g_displayAspect is the whole frame's; the window shows the overscan crop of it (cropAspectFactor).
+  const float cap = settings::get().menuMaxAspect * settings::cropAspectFactor(), a = settings::g_displayAspect.load();
   return cap > 0.0f && a > cap * 1.001f ? cap / a : 1.0f;
 }
 

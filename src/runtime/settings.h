@@ -38,7 +38,8 @@ struct Settings {
   Hud2D hud = Hud2D::Edges;     // in-match 2D (HUD, play select): 4:3 centered, stretched, or at the screen edges
   uint32_t hudScale = 100;      // in-match HUD size in percent, 50..100 (centered and edge HUDs)
   bool hideHud = false;         // photo mode: the in-match HUD is not drawn (F9 toggles)
-  bool stretchMenus = true;     // front-end menus fill the screen (whole 4:3 frame stretched, zoomed over the margins)
+  bool stretchMenus = true;     // front-end menus fill the screen (whole 4:3 frame stretched)
+  bool cropOverscan = true;     // widescreen: show only the part of the frame a TV showed (no black bands; see presentCrop)
   bool wideCamera = true;       // widescreen: the game's own camera is widened, so it culls against the wide view
   uint32_t fov = 100;           // in-match field of view in percent of the game's own, 80..130 (game camera: culls too)
   float menuMaxAspect = 16.0f / 9.0f;  // stretched menus are pillarboxed beyond this aspect (ultrawide); 0 = no limit
@@ -84,6 +85,15 @@ Settings& get();
 void load(const std::string& path);  // creates the file with defaults when missing
 void save();
 const char* downscaleName(Downscale d);
+// The part of the game's 640x480 frame shown in the window, as fractions (x0, y0, x1, y1). The game sends only
+// lines 0..447 to the TV (display copy 640x448, no y scale) and keeps a black border of 2-4 pixels at the top
+// and left; menus leave the rest black and screen-capture transitions leave the old picture there, all in the
+// TV's overscan. With widescreen + crop_overscan the window shows lines 6..441 and columns 6..633 (centered).
+struct Crop { float x0, y0, x1, y1; };
+Crop presentCrop();
+// Height / width of the shown part relative to the whole frame: the game's 640x480 frame must be built at
+// (window aspect) x this so that the cropped part fills the window undistorted (1 without a crop).
+float cropAspectFactor();
 const char* colorblindName(Colorblind c);
 const char* buttonGlyphsName(ButtonGlyphs g);
 const std::string& path();

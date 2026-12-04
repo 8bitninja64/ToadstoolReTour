@@ -26,6 +26,9 @@ See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/BLOCKERS.md](docs/BLOCKERS.md
   and can be turned off in F1 > Display: the game's camera widened for widescreen (no pop-in at the sides),
   anisotropic filtering on all 3D textures, and smooth foliage edges (with MSAA on). Shadows are also drawn
   correctly with the centered widescreen HUD.
+- With widescreen on, the window shows the part of the picture a TV showed (F1 > Display > "Hide TV overscan
+  edges", on by default): the game sends only 448 of its 480 lines to the TV, so the black band under the menus and
+  leaderboard and the leftovers at the bottom of the fly-by transition stay out of sight, as they did on a TV.
 - **Texture packs** (Dolphin format, `.dds`/`.png` named `tex1_...`): put them anywhere under the `Textures` folder
   in the user data folder (`%APPDATA%\Toadstool ReTour\Textures` on Windows, `~/.local/share/Toadstool ReTour/Textures`
   on Linux); they load at start (F1 > Display > Load texture packs, on by default). Dolphin layouts work as they are:

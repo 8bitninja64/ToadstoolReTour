@@ -4,6 +4,7 @@
 
 #include "log.h"
 #include "overlay.h"
+#include "settings.h"
 
 #include <aurora/aurora.h>
 #include <png.h>
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <mutex>
@@ -96,6 +98,17 @@ void poll() {
     return;
   }
   g_requested = false;
+  // The overscan crop the window shows (settings::presentCrop), cut out in place.
+  if (const settings::Crop c = settings::presentCrop(); c.x0 > 0.0f || c.y0 > 0.0f || c.x1 < 1.0f || c.y1 < 1.0f) {
+    const uint32_t x0 = (uint32_t)(c.x0 * w + 0.5f), y0 = (uint32_t)(c.y0 * h + 0.5f);
+    const uint32_t x1 = (uint32_t)(c.x1 * w + 0.5f), y1 = (uint32_t)(c.y1 * h + 0.5f);
+    if (x1 > x0 && y1 > y0 && x1 <= w && y1 <= h) {
+      for (uint32_t y = y0; y < y1; y++)
+        std::memmove(pixels + (size_t)(y - y0) * (x1 - x0) * 4, pixels + ((size_t)y * w + x0) * 4, (size_t)(x1 - x0) * 4);
+      w = x1 - x0;
+      h = y1 - y0;
+    }
+  }
   namespace fs = std::filesystem;
   const fs::path dir = fs::u8path(overlay::screenshotFolder());
   std::string name = "ToadstoolReTour_" + timestamp();

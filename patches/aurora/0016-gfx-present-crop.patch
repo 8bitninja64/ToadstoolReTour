@@ -1,0 +1,97 @@
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -143,6 +143,10 @@
+   uint32_t mem2Size;
+ } AuroraConfig;
+ 
++/** Part of the frame buffer shown in the window, as fractions (0, 0, 1, 1 = all of it; any thread). The
++ * resample to the window stretches that rectangle over the whole present viewport. */
++void aurora_set_present_crop(float x0, float y0, float x1, float y1);
++
+ typedef struct {
+   AuroraBackend backend;
+   const char* userPath;
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -96,6 +96,8 @@
+   uint32_t samplerMode = 0;
+   float frameWidth = 0.f;
+   float frameHeight = 0.f;
++  float pad = 0.f;
++  float crop[4] = {0.f, 0.f, 1.f, 1.f};  // source rectangle (fractions) stretched over the output
+ };
+ 
+ constexpr std::string_view resampleShaderSource = R"(
+@@ -103,6 +105,8 @@
+     sampler_mode: u32,
+     frame_width: f32,
+     frame_height: f32,
++    pad: f32,
++    crop: vec4<f32>,
+ };
+ 
+ struct VertexOutput {
+@@ -129,7 +133,7 @@
+ fn vs_main(@builtin(vertex_index) vtxIdx: u32) -> VertexOutput {
+     var out: VertexOutput;
+     out.position = vec4<f32>(pos[vtxIdx], 0.0, 1.0);
+-    out.uv = uvs[vtxIdx];
++    out.uv = uniforms.crop.xy + uvs[vtxIdx] * (uniforms.crop.zw - uniforms.crop.xy);
+     return out;
+ }
+ 
+@@ -146,10 +150,11 @@
+     let source_size = vec2<f32>(textureDimensions(t));
+     let target_size = max(vec2<f32>(uniforms.frame_width, uniforms.frame_height), vec2<f32>(1.0, 1.0));
+ 
+-    let source_min = clamp((frag_position.xy - vec2<f32>(0.5, 0.5)) / target_size,
+-                           vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0)) * source_size;
+-    let source_max = clamp((frag_position.xy + vec2<f32>(0.5, 0.5)) / target_size,
+-                           vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0)) * source_size;
++    let crop_size = uniforms.crop.zw - uniforms.crop.xy;
++    let source_min = (uniforms.crop.xy + clamp((frag_position.xy - vec2<f32>(0.5, 0.5)) / target_size,
++                           vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0)) * crop_size) * source_size;
++    let source_max = (uniforms.crop.xy + clamp((frag_position.xy + vec2<f32>(0.5, 0.5)) / target_size,
++                           vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0)) * crop_size) * source_size;
+ 
+     let first_pixel = vec2<i32>(floor(source_min));
+     let last_pixel = vec2<i32>(ceil(source_max));
+@@ -365,6 +370,20 @@
+ 
+ AuroraSampler get_resampler() noexcept { return g_Resampler; }
+ 
++static std::array<std::atomic<float>, 4> g_presentCrop{0.f, 0.f, 1.f, 1.f};
++
++// aurora.h (C linkage: the same function as the global declaration).
++extern "C" void aurora_set_present_crop(float x0, float y0, float x1, float y1) {
++  if (!(x1 > x0 && y1 > y0)) {
++    x0 = y0 = 0.f;
++    x1 = y1 = 1.f;
++  }
++  g_presentCrop[0].store(x0, std::memory_order_relaxed);
++  g_presentCrop[1].store(y0, std::memory_order_relaxed);
++  g_presentCrop[2].store(x1, std::memory_order_relaxed);
++  g_presentCrop[3].store(y1, std::memory_order_relaxed);
++}
++
+ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_height, uint32_t content_width,
+                                     uint32_t content_height) noexcept {
+   if (surface_width == 0 || surface_height == 0 || content_width == 0 || content_height == 0) {
+@@ -619,7 +638,7 @@
+   const std::array bindGroupLayoutEntries{
+       wgpu::BindGroupLayoutEntry{
+           .binding = 0,
+-          .visibility = wgpu::ShaderStage::Fragment,
++          .visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment,
+           .buffer =
+               wgpu::BufferBindingLayout{
+                   .type = wgpu::BufferBindingType::Uniform,
+@@ -718,6 +737,8 @@
+       .samplerMode = sampler_mode(g_Resampler),
+       .frameWidth = static_cast<float>(width),
+       .frameHeight = static_cast<float>(height),
++      .crop = {g_presentCrop[0].load(std::memory_order_relaxed), g_presentCrop[1].load(std::memory_order_relaxed),
++               g_presentCrop[2].load(std::memory_order_relaxed), g_presentCrop[3].load(std::memory_order_relaxed)},
+   };
+   AURORA_ASSERT(gfx::render_worker::is_worker_thread(), "Present resample queue write must run on the render worker");
+   g_queue.WriteBuffer(g_ResampleUniformBuffer, 0, &uniform, sizeof(uniform));

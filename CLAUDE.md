@@ -213,6 +213,16 @@ tools/sdkid/layout.py LO HI; tools/sdkid/explore.py START END. Runs are nondeter
 - Aurora patch 0015: the pipeline workers (several since patch 0012) always wait on the queue predicate; the
   old "hasMore" shortcut let a worker pop an empty queue (crash in pipeline_worker entering Coin Attack with
   uncached shaders).
+- Overscan crop (crop_overscan, default on with widescreen; settings::presentCrop): the game's display copy is
+  640x448 with y scale 1.0 (MGTT_GX_DISPLOG=1 logs it), so the TV shows EFB lines 0..447. Menus, the leaderboard
+  and the hole-out screens leave lines 448+ black (the "black bar"), screen-capture crossfades (fly-by -> tee)
+  leave the new frame unblended there, and every frame has a 2-4 px black top/left border. The window shows EFB
+  6..633 x 6..441 (Aurora patch 0016 aurora_set_present_crop, a sub-rect in the present resample); the game's
+  frame is built at window aspect x cropAspectFactor() (g_displayAspect) so the crop fills the window
+  undistorted; kMenuZoom is off with the crop; F12 screenshots are cut the same way. MGTT_SHOT stays the EFB.
+- Aurora patch 0017: GX lines add the texture offset (BP 0x22 bits 16-18) to S, not T. The putting grid
+  (lines, width 3 and 4.2 px, 8x64 I8 texture: S = the line's cross profile, T = the repeating slope streak)
+  was blurry and broken with the offset on T.
   Trainer-style search: MGTT_MEMDUMP=first-last/step (MEM1 snapshots at game frames), MGTT_WATCH / MGTT_WATCHW.
 - Test unlocks: MGTT_POKE=8022A3CE=FFFF/16,8022A3CC=FFFF/16 (all tours/modes and characters). Isolated runs: set
   APPDATA (Windows) to a scratch folder with a copy of Card A/settings/caches, and run from a scratch working dir.

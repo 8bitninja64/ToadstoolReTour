@@ -443,6 +443,10 @@ static void updateAspect() {
   AuroraWindowSize ws = aurora_get_window_size();
   float aspect = 4.0f / 3.0f;
   if (settings::get().widescreen && ws.fb_width && ws.fb_height) aspect = (float)ws.fb_width / (float)ws.fb_height;
+  // Overscan crop: the game's frame is built wider in proportion, so its shown part fills the window undistorted.
+  const settings::Crop crop = settings::presentCrop();
+  if (settings::get().widescreen) aspect *= settings::cropAspectFactor();
+  aurora_set_present_crop(crop.x0, crop.y0, crop.x1, crop.y1);
   settings::g_displayAspect.store(aspect);
   // Supersampling follows the window's size.
   static uint32_t lastNativeH = 0;

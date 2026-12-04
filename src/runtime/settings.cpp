@@ -16,6 +16,16 @@ static Settings g_settings;
 static std::string g_path;
 
 Settings& get() { return g_settings; }
+
+Crop presentCrop() {
+  if (!g_settings.widescreen || !g_settings.cropOverscan) return {0.0f, 0.0f, 1.0f, 1.0f};
+  return {6.0f / 640.0f, 6.0f / 480.0f, 634.0f / 640.0f, 442.0f / 480.0f};
+}
+
+float cropAspectFactor() {
+  const Crop c = presentCrop();
+  return (c.y1 - c.y0) / (c.x1 - c.x0);
+}
 const std::string& path() { return g_path; }
 
 static bool parseBool(const std::string& v) { return v == "1" || v == "true" || v == "on" || v == "yes"; }
@@ -79,6 +89,7 @@ static void applySetting(const std::string& key, const std::string& v) {
   }
   else if (key == "hide_hud") s.hideHud = parseBool(v);
   else if (key == "stretch_menus") s.stretchMenus = parseBool(v);
+  else if (key == "crop_overscan") s.cropOverscan = parseBool(v);
   else if (key == "wide_camera") s.wideCamera = parseBool(v);
   else if (key == "fov") s.fov = (uint32_t)atoi(v.c_str());
   else if (key == "menu_max_aspect") s.menuMaxAspect = (float)atof(v.c_str());
@@ -231,6 +242,7 @@ void save() {
       << "hud_scale = " << s.hudScale << "   # in-match HUD size in percent, 50..100 (centered and edges)\n"
       << "hide_hud = " << (s.hideHud ? "on" : "off") << "   # photo mode: no in-match HUD (F9 toggles)\n"
       << "stretch_menus = " << (s.stretchMenus ? "on" : "off") << "   # menus fill the 16:9 screen\n"
+      << "crop_overscan = " << (s.cropOverscan ? "on" : "off") << "   # widescreen: hide the TV overscan edges (black band under menus, leftovers in transitions)\n"
       << "wide_camera = " << (s.wideCamera ? "on" : "off") << "   # widescreen: the game's camera sees the whole wide view (no objects popping in at the sides)\n"
       << "fov = " << s.fov << "   # in-match field of view, 80..130 (% of the game's own; the game's camera and culling follow it)\n"
       << "menu_max_aspect = " << s.menuMaxAspect << "   # stretched menus are pillarboxed beyond this aspect (1.78 = 16:9, 2.37 = 21:9; 0 = fill any screen)\n"

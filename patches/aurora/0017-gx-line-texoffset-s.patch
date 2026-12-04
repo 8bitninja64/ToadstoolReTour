@@ -1,0 +1,16 @@
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -1279,10 +1279,11 @@
+           "\n    }}",
+           i);
+     } else if (config.lineMode != 0) {
+-      // GX_LINES / GX_LINESTRIP: offset one axis for perpendicular side
++      // GX_LINES / GX_LINESTRIP: S is offset on one side of the line (as on hardware: a line's
++      // profile texture runs along S, across the line; T stays the game's own)
+       vtxXfrAttrs += fmt::format(
+           "\n    if ((ubuf.line_texcoord_mask & (1u << {0})) != 0u && (vidx & 1u) != 0u) {{"
+-          "\n        tc{0}_proj.y += ubuf.line_tex_offset;"
++          "\n        tc{0}_proj.x += ubuf.line_tex_offset;"
+           "\n    }}",
+           i);
+     }

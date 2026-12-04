@@ -433,6 +433,11 @@ bool drawDisplay(settings::Settings& st) {
   }
   ImGui::BeginDisabled(!st.widescreen);
   if (ImGui::Checkbox("Stretch menus to fill the screen", &st.stretchMenus)) changed = true;
+  if (ImGui::Checkbox("Hide TV overscan edges", &st.cropOverscan)) changed = true;
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("The game draws only the part of its picture a TV showed: menus leave a black band\n"
+                      "at the bottom and transitions leave the old picture there. On: the window shows\n"
+                      "just the TV's part. Off: the whole frame.");
   {
     // Ultrawide: how far the 4:3 menus may be stretched; wider screens get black bars at the sides.
     static const float kCaps[] = {16.0f / 9.0f, 64.0f / 27.0f, 0.0f};  // 21:9 monitors are 2560x1080
